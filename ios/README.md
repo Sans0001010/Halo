@@ -23,6 +23,18 @@
 - iOS 可显示[局域网用途说明](https://developer.apple.com/documentation/bundleresources/information-property-list/nslocalnetworkusagedescription)。客户端不扫描网络。信任交给系统校验，不能替代上面的证书核验和配对。WebKit 内容规则仅放行同一来源的固定网页资产和遥控、配对、普通会话接口。实际权限由电脑逐次检查。仅连接自己核实过的电脑。
 - 原生端只用文字和按钮，拒绝[摄像头及麦克风访问](https://developer.apple.com/documentation/webkit/wkuidelegate/webview%28_%3Arequestmediacapturepermissionfor%3Ainitiatedbyframe%3Atype%3Adecisionhandler%3A%29)，不注入自定义脚本，不提供脚本桥。网页通过临时数据存储运行。原生层不会保存配对码或令牌。[WebKit 的规则存储](https://developer.apple.com/documentation/webkit/wkcontentruleliststore) 可能保留含该内网地址的已编译规则。离开 App 时遮挡内容，退出手机页后仍应在电脑撤销配对。
 
+### GitHub 手动构建
+
+在仓库的 Actions 中选择 **Build Halo for iPhone**，手动运行。可选两种标准的 macOS 环境。每次只把指定提交构建为 arm64 iPhoneOS 设备包。工作流先检查工程，再编译、运行地址和 WebKit 资源范围的 Foundation 测试。整个过程不需要也不应上传 Apple 私钥、账号、描述文件或真实手机数据。
+
+成功后从该次运行的 Artifacts 下载 `Halo-iPhone-unsigned`，将压缩包中的 `Halo-unsigned.ipa` 和 `SHA256SUMS.txt` 解到同一目录。使用 Python 3.13 从项目根目录核对，参数替换为实际路径和本次 Actions 摘要中的 64 位 SHA-256。
+
+```powershell
+python -B -X utf8 ios/verify_ipa.py "路径/Halo-unsigned.ipa" --sha256 "本次构建的摘要"
+```
+
+校验程序会检查压缩包、应用标识、权限字段、可执行文件、arm64 设备平台和未签名状态。产物保存 7 天。仅完成构建时不能直接安装使用，安装前还需要在本人信任的签名工具中完成开发签名，具体方式见[签名选择](../docs/iphone-options.md)。安装授权与内网证书信任分开管理。
+
 ### 本地校验和构建
 
 在 Windows 项目根目录运行下列只读检查。若本地已有 OpenStep 和 Swift 语法解析器，还会检查工程引用关系及语法树。

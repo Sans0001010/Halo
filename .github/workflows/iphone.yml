@@ -1,17 +1,26 @@
 name: Build Halo for iPhone
 on:
   workflow_dispatch:
+    inputs:
+      image:
+        description: Standard macOS build environment
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+        default: macos-26
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: halo-iphone
+  group: halo-iphone-${{ inputs.image }}
   cancel-in-progress: false
 
 jobs:
   iphone:
-    runs-on: macos-15
+    runs-on: ${{ inputs.image == 'macos-15' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 20
     steps:
       - name: Check out source
@@ -48,7 +57,7 @@ jobs:
           plutil -lint "$app/Info.plist"
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = local.halo.companion
           test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
-          xcrun lipo -verify_arch arm64 "$app/Halo"
+          xcrun lipo "$app/Halo" -verify_arch arm64
           file "$app/Halo"
           xcrun vtool -show-build "$app/Halo"
           ipa="$RUNNER_TEMP/output/Halo-unsigned.ipa"
