@@ -1,0 +1,15 @@
+{
+  "name": "本地晨起模拟器",
+  "version": "1.0.0",
+  "platform_min": "0.1.0",
+  "protocol": "morning.simulated.event.v1",
+  "reads": ["simulation_clock", "validated_button"],
+  "writes": [],
+  "subscribes": [],
+  "publishes": ["alarm", "snooze", "cat", "back_to_bed", "activity", "awake", "nap", "midnight", "new_cycle", "advance", "late_sync"],
+  "actions": [],
+  "domains": [],
+  "devices": [],
+  "resources": "in_process_pure_function",
+  "retention_seconds": 0
+}

@@ -1,0 +1,24 @@
+{
+  "api": "halo.extension.v1",
+  "min_platform": "1.0.0",
+  "writes": [],
+  "actions": [],
+  "domains": [],
+  "retention_seconds": 0,
+  "cpu_ms": 800,
+  "memory_kib": 64,
+  "id": "halo.pulse",
+  "name": "设备心跳",
+  "version": "1.0.0",
+  "engine": "pulse.v1",
+  "reads": [
+    "synthetic.tick"
+  ],
+  "subscribes": [
+    "sim.tick"
+  ],
+  "publishes": [
+    "sim.device.online"
+  ],
+  "threshold": 25
+}

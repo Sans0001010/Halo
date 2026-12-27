@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+<defs><linearGradient id="bg" x1="0" x2="0.9" y1="0" y2="1"><stop stop-color="#0c292b"/><stop offset="1" stop-color="#126960"/></linearGradient>
+<linearGradient id="ring" x1="0" x2=".5" y1="0" y2="1"><stop stop-color="#fff9ce"/><stop offset=".5" stop-color="#befff0"/><stop offset="1" stop-color="#5ecbb5"/></linearGradient>
+<radialGradient id="glow"><stop stop-color="#b2ffd0" stop-opacity=".44"/><stop offset="1" stop-color="#69f5bb" stop-opacity="0"/></radialGradient></defs>
+<rect width="128" height="128" fill="url(#bg)"/>
+<circle cx="70" cy="68" r="63" fill="url(#glow)"/>
+<g fill="none" stroke-linecap="round" transform="rotate(-28 64 64)">
+<ellipse cx="64" cy="64" rx="43" ry="28" stroke="url(#ring)" stroke-width="8"/>
+<path d="M23 70Q40 98 74 90Q105 83 106 65" stroke="#e6ffeb" stroke-width="1.6"/>
+</g>
+<circle cx="91" cy="36" r="10" fill="#12423b"/><circle cx="91" cy="36" r="6.5" fill="#ffdc8e"/>
+</svg>

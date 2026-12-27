@@ -1,2 +1,50 @@
-# Halo
-中文优先的个人 AI 管家 · Windows 本地运行、iPhone 局域网遥控与离线语音
+<div align="center">
+  <img src="web/halo.png" alt="Halo" width="96">
+  <h1>Halo</h1>
+  <p>中文优先的个人 AI 管家 · Windows 11 本地主机与 iPhone 随身端</p>
+  <a href="ios/README.md">连接手机</a> · <a href="docs/life.md">生活与待办</a> · <a href="docs/senses.md">家庭演练</a> · <a href="docs/platform.md">插件开发</a> · <a href="LICENSE">MIT</a>
+</div>
+
+![晨光山谷](web/valley.svg)
+
+Halo 0.6 是一个本地开发版。可以站在另一个房间，用手机控制电脑音箱试听、调音、停止和保存。两端可以共享普通待办。模型、局域网连接、麦克风和真实输出都可以分别停用。
+
+## 先试无声演示
+
+Windows 11 x64，Python 3.13 和当前用户桌面。核对 [依赖](requirements.txt) 后可在项目目录使用独立虚拟环境。以下命令只为托盘演示准备 PySide6。可选的模型、HTTPS 和测试依赖另见下文。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install PySide6==6.9.2
+.\.venv\Scripts\python.exe -B -X utf8 house.py start --demo
+```
+
+已经配置好 Python 环境时可以双击 `Demo.cmd`。打开「今天」查看两条演示待办。在「声音与手机」确认模拟音箱，选择延迟或打开模拟手机页，核对两端配对号，尝试调音、停止及保存。无声版与个人版数据隔离。演练不需要真实设备或账户。
+
+| 操作 | 在配置好依赖的环境下使用 |
+|---|---|
+| 个人版、重启、停止 | `Start.cmd`、`Restart.cmd`、`Stop.cmd` |
+| 无声版、停止 | `Demo.cmd`、`StopDemo.cmd` |
+| 使用指定 Python | `python -B -X utf8 house.py start`，另有 `status`、`restart` 和 `stop`，演示版追加 `--demo` |
+| 备份和恢复 | 停止后运行 `python house.py backup`，随后可用 `python house.py restore --from-backup 备份编号 --slot check1` 恢复到全新副本 |
+
+个人版只监听回环地址的 8865 端口，演示版为 8866。授权入口由托盘打开。Windows 默认输出必须是本人核对的外放音箱。初次试听从应用音量 3% 开始，不解除系统静音。若耳机和音箱共享物理插孔，系统可能无法区分，务必先核对实际接线。
+
+## 在 iPhone 上使用
+
+1. 电脑端需有 `cryptography`。二维码还需要 `opencv-python`。仅在可信家庭网络上，从托盘按需开放 HTTPS 入口并核对证书。局域网监听最多 30 分钟，临时配对最多 20 分钟。
+2. [Safari 主屏幕网页 App](ios/README.md) 支持通过浏览器使用。手机默认只有试听、调音、停止、保存权限。由电脑另行允许后才能接续对话和普通待办。
+3. [原生 iPhone 工程](ios/Halo.xcodeproj/project.pbxproj) 用 SwiftUI 和 WebKit 实现，要求 iOS 18.4 或更新系统。手机仅使用文字与按钮。需要同一网络内正在运行的电脑主机。
+4. [GitHub Actions](https://github.com/Sans0001010/Halo/actions/workflows/iphone.yml) 仅支持手动运行，在标准 macOS 环境中验证地址规则，用 iPhoneOS SDK 编译 Release 并生成 `Halo-unsigned.ipa` 与 SHA-256 摘要。产物保留 7 天。安装到设备前需自行使用受信任的开发者签名。构建不读取 Apple 凭据、不发布版本。另见 [签名方案](docs/iphone-options.md)。
+
+## 可选功能与边界
+
+- [普通话语音](docs/speech-models.md) 使用 MeloTTS 和 SenseVoiceSmall。需要 NumPy、SciPy 和 ONNX Runtime。手动授权后可进行最长 8 秒的前台输入，原始音频不写入 Halo 数据库。短句可能误识别，转写需要核对。紧急停止使用按钮。
+- 电脑端可选 [Qwen3-0.6B](https://modelscope.cn/models/Qwen/Qwen3-0.6B) 和 PyTorch CPU。仅处理本次短文本，输出不执行操作。模型放在项目相邻的 `Halo-Models/qwen` 目录。`python tools/text_files.py` 默认只检查本地文件，明确需要获取公开数据后才使用 `--fetch-missing`，下载需要 requests 和约 1.52 GB 存储空间。
+- [十四个生活模块](docs/life.md) 支持单独暂停。私人记录和设置由当前 Windows 账户的 DPAPI 保护。数据保存在 `%LOCALAPPDATA%\Halo`。不应提交数据库、证书、音视频、真实账户或授权链接。
+- [起床观察和相机](docs/senses.md) 使用模拟事件与合成画面。真实健康账户、家庭摄像头、云端收费、对外发信和生产更新未接入。[开放平台](docs/platform.md) 演练插件权限、预算和回滚。
+- [隔离测试](tests) 使用临时数据库与模拟设备。安装对应测试依赖后运行 `python -B -X utf8 -m unittest discover -s tests -v`。浏览器测试需要 Playwright 和本机 Chrome、Edge 或 Chromium。模型缺失时部分用例会跳过。`python -B -X utf8 tools/soak.py` 加速回放合成的一天。
+
+## 许可证
+
+Halo 自有源码按 [MIT](LICENSE) 许可开放。外部组件、模型和词表保留各自许可。仓库只提供源码、图标、测试和文档，不分发模型权重、个人数据或签名证书。

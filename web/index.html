@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f6f2">
+  <meta name="referrer" content="no-referrer">
+  <title>Halo · 今天</title>
+  <link rel="icon" href="/halo.png">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/life.css">
+  <link rel="stylesheet" href="/senses.css">
+  <link rel="stylesheet" href="/platform.css">
+  <link rel="stylesheet" href="/halo.css">
+  <script src="/life.js" defer></script>
+  <script src="/senses.js" defer></script>
+  <script src="/platform.js" defer></script>
+  <script src="/writer.js" defer></script>
+  <script src="/halo.js" defer></script>
+  <script src="/speech.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body class="desktop">
+  <noscript>请启用 JavaScript 后从托盘打开 Halo。</noscript>
+  <aside class="sidebar">
+    <a class="halo-brand" href="#today"><img src="/halo.png" alt="">Halo</a>
+    <nav id="sideNav" aria-label="主功能"></nav>
+    <div class="side-end"><span class="connection" role="status">正在连接主机</span><small>本地空间 · 0.6</small></div>
+  </aside>
+  <main class="frame">
+    <div class="halo-bar">
+      <div class="bar-left"><a class="halo-brand" href="#today"><img src="/halo.png" alt="">Halo</a><h1 id="pageTitle">今天</h1><small id="localDate"></small></div>
+      <div class="bar-right">
+        <span id="modeBadge" hidden>无声演示</span>
+        <button id="privacyBtn" aria-label="隐私模式"></button>
+        <button id="quickStop" disabled>停止播放</button>
+      </div>
+    </div>
+    <div id="offline" role="alert" hidden></div>
+    <div id="personal" hidden>
+      <section class="halo-hero" id="greeting">
+        <div id="todayStatus">本地运行</div><h2 id="hello">你好。</h2>
+        <p id="todayInfo">今天想先做些什么？</p>
+        <div class="hero-actions"><button id="speakHere">前台语音</button><button id="readReply" disabled>朗读回复</button></div>
+      </section>
+      <div id="widgets"></div>
+    </div>
+    <section id="controls" hidden></section>
+    <div id="listen" class="columns" hidden>
+      <section class="console panel" id="player" aria-label="试听控制"></section>
+      <aside class="rail">
+        <section class="panel">
+          <h2><span data-symbol="speaker"></span>电脑音箱</h2>
+          <div id="presetBox" hidden>
+            <label for="preset">中文音色</label>
+            <select id="preset"></select>
+            <p class="hint">更换音色后重新确认音箱。新音色从 3% 试听，保存后生效。</p>
+          </div>
+          <form id="deviceForm">
+            <label for="device">Windows 输出设备</label>
+            <select id="device" name="device" required disabled><option value="">正在查找音箱…</option></select>
+            <div class="deviceRow">
+              <div class="alias">
+                <label for="alias">音箱别名</label>
+                <input type="text" id="alias" required placeholder="电脑房音箱" value="电脑房音箱" maxlength="24">
+              </div>
+              <button id="choose" class="dark" disabled>确认音箱</button>
+            </div>
+          </form>
+          <p class="hint" id="deviceInfo">请先确认音箱，保持 Windows 音量和实体旋钮在平时的位置。</p>
+        </section>
+        <section class="panel">
+          <h2><span data-symbol="phone"></span>iPhone 遥控<span class="meta" id="pairState"></span></h2>
+          <div id="pair"></div>
+        </section>
+      </aside>
+    </div>
+    <div id="demo" class="columns" hidden>
+      <section class="panel console">
+        <div class="hero">
+          <div class="sky"></div>
+          <div class="eyebrow" id="cycle">本地模拟时钟</div>
+          <h1 id="clock">模拟晨报</h1>
+          <div class="heroNote">演示日程与起床信号均为虚构</div>
+        </div>
+        <div class="board">
+          <p class="demoLabel" hidden>模拟音箱 · 不会出声</p>
+          <h2 id="wakeState">等待模拟事件</h2>
+          <p id="reason" role="status"></p>
+          <p class="script" id="report"></p>
+          <p id="outcome"></p>
+          <div class="row actionRow">
+            <button id="replay" class="primary" disabled><span data-symbol="replay"></span>手动重播</button>
+            <button class="stop" disabled><span data-symbol="stop"></span>停止</button>
+          </div>
+          <details>
+            <summary>投递记录</summary>
+            <dl>
+              <dt>本次投递</dt><dd id="delivery">无</dd>
+              <dt>本次会话</dt><dd id="conversation">无</dd>
+            </dl>
+          </details>
+        </div>
+      </section>
+      <aside class="rail">
+        <section class="panel">
+          <h2><span data-symbol="clock"></span>起床模拟器</h2>
+          <p class="hint" id="demoHint"></p>
+          <div id="events"></div>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <footer class="frame">
+    <span><span data-symbol="shield"></span>本地处理</span>
+    <span id="sensorStatus">采集未开启</span>
+    <span>付费调用与自动发布已关闭</span>
+  </footer>
+  <nav id="dock" aria-label="手机导航"></nav>
+  <div id="notice" role="status" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

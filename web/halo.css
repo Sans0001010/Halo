@@ -1,0 +1,159 @@
+:root {
+  --paper:#f5f6f3; --ink:#182b29; --muted:#586a66; --line:#dfe6e2; --soft:#eff3f1;
+  --accent:#166658; --accent-hot:#115344; --green:#116455; --tangerine:#145a4e; --side:218px;
+}
+body{font-family:"Segoe UI Variable Text","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;letter-spacing:.01em}
+body.desktop{padding-left:var(--side)}
+.desktop .frame{width:min(1210px,calc(100% - clamp(40px,7vw,120px)))}
+.halo-brand{display:inline-flex;align-items:center;gap:11px;font:bold 29px/1.1 "Segoe UI",sans-serif;letter-spacing:-1.4px;text-decoration:none}
+.halo-brand img{display:block;width:38px;height:38px;border-radius:12px}
+.sidebar{position:fixed;inset:0 auto 0 0;width:var(--side);background:#fbfcfa;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:27px 15px 20px;overflow:auto;z-index:4}
+.sidebar .halo-brand{margin:0 13px 30px}
+#sideNav{display:block;align-self:stretch;margin:0;flex:1}
+.side-group{display:grid;gap:3px;margin-bottom:26px}
+.side-group small,.side-end small{font-size:12px;color:#6c7a76;letter-spacing:.04em}
+.side-group small{padding:0 16px 7px}
+.side-group a,#dock a,.jump a,#companionNav a{gap:13px;border:0;border-radius:12px;padding:0 16px;font-size:15px;color:#465956;min-height:46px;text-decoration:none}
+.side-group a:hover,.jump a:hover,.side-group a[aria-current],#companionNav a[aria-current],#dock a[aria-current]{background:#e1efe9;color:#0f5c4d}
+.side-group a[aria-current]{font-weight:650}
+.side-end{border-top:1px solid var(--line);padding:20px 16px 0;display:grid;gap:6px}
+.desktop main{margin-top:0}
+.halo-bar,.bar-left,.bar-right,.hero-actions,.opt-in,.side-group a,.jump a{display:flex;align-items:center}
+.halo-bar{min-height:94px;justify-content:space-between;gap:12px}
+.halo-bar .halo-brand,#dock,.jump{display:none}
+.bar-left{gap:18px}
+.bar-left h1{font-size:23px;letter-spacing:.012em;line-height:1.45;font-weight:650}
+.bar-left small{font-size:14px;color:#61726e;padding-left:16px;border-left:1px solid #ced8d4}
+.bar-right{gap:10px}
+#modeBadge{font-size:13px;color:#834d16;padding-right:4px}
+.bar-right button,.hero-actions button{font-size:14px;border-radius:24px;gap:8px;padding:10px 17px;min-height:44px}
+.bar-right button{color:#294a44;background:#fff;border:1px solid var(--line)}
+.bar-right button:hover:not(:disabled){background:#e2efe8}
+#privacyBtn.private{background:#155e52;color:white}
+#quickStop:not(:disabled){color:#963b31;background:#fff1ed}
+#quickStop svg{width:17px;fill:currentColor}
+#quickStop:disabled{opacity:.58}
+.halo-hero,.console .hero,#join{
+  color:white;background-color:#103d3e;background-image:url('/valley.svg');
+  background-size:cover;background-position:60% 48%;
+}
+.console .hero{background-position:54% center}
+.halo-hero{padding:clamp(25px,2.6vw,42px) clamp(26px,3.3vw,52px);border-radius:24px;margin-bottom:24px;box-shadow:0 12px 26px -24px #0f423f;position:relative;overflow:hidden;isolation:isolate}
+.halo-hero h2{font-size:clamp(32px,3.1vw,52px);letter-spacing:.01em;font-weight:560;line-height:1.4;margin:13px 0 5px;text-shadow:0 1px 10px #0c323e20}
+#todayStatus{font-size:13px;letter-spacing:.09em;color:#e0faf3;display:flex;align-items:center;gap:10px}
+#todayStatus:before{content:'';width:7px;height:7px;background:#92fbd9;border-radius:50%;box-shadow:0 0 0 5px #b6f8e322}
+#todayInfo{font-size:16px;color:#e1f5f0}
+.hero-actions{margin-top:24px;gap:10px}
+.hero-actions button{background:#eafaf0;color:#164640;font-weight:600}
+.hero-actions #readReply{background:#e7fff012;color:white;border:1px solid #fbffff60}
+.hero-actions #readReply:disabled{color:#e9f4f0;opacity:.74}
+.hero-actions button:hover:not(:disabled){background:#cfefe1}
+.hero-actions #readReply:hover:not(:disabled){background:#cbfff829}
+.hero-actions #speakHere svg{height:18px}
+.desktop .life-talk,.desktop .life-plans{padding:24px}
+.desktop .life-card header,.desktop .life-wrap header,.phone .life-card header,.desktop #widgets header{background:transparent;border:0;padding-top:0}
+.desktop .life-talk,.desktop .life-plans,.panel{box-shadow:0 3px 10px #1b3e3705;border-radius:20px}
+.life-wrap .life-log{min-height:142px;flex-basis:168px}
+.life-wrap .life-prompts button{border-radius:24px;font-size:13px;min-height:38px;padding-inline:13px}
+.life-wrap .life-solid:hover:not(:disabled){background:#135045}
+.life-wrap .life-chat input[type=text]{font-size:16px}
+.desktop .columns{gap:22px}
+button.primary,#connect{background:var(--accent);color:#fff}
+button.dark,#profiles [aria-pressed="true"]{background:#16473f;color:#fff}
+.console .sky{display:none}
+.console .eyebrow{color:#d2f8e6}
+.console #clock{font-size:clamp(21px,2.1vw,32px)}
+#gain{accent-color:#126858}
+#join{padding:32px 23px 25px;background-image:none;color:var(--ink);background-color:white;overflow:hidden}
+#join::before{display:block;content:'';margin:-32px -23px 22px;height:138px;background:#123f39 url('/valley.svg') 75% center /cover}
+#join summary{margin-top:20px}
+.phone .halo-brand{font-size:25px}
+.phone .halo-brand img{height:34px;width:34px}
+.phone .hero-actions{margin:6px 0 12px}
+.phone .hero-actions #speakHere{background:var(--green); color:white}
+.phone .hero{background-position:64% center}
+.phone .life-today{grid-template-columns:minmax(0,1fr)}
+#companionNav{margin:0 0 14px;gap:6px}
+#companionNav a{justify-content:center;flex:1}
+.opt-in{gap:10px;text-align:left;font-size:14px;font-weight:600;line-height:1.7;padding:14px 0}
+.opt-in input{width:22px;flex-shrink:0;accent-color:var(--green)}
+#notice{z-index:15}
+.guard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.guard-grid section{padding:26px;background:white;border:1px solid var(--line);border-radius:18px}
+.guard-grid h2{font-size:19px}
+.guard-grid p,.guard-grid #guardReport{line-height:1.8;color:var(--muted);margin-block:11px}
+.guard-grid button{margin:8px 8px 5px 0;background:#e7f3ed;color:var(--green)}
+.guard-grid a{display:inline-flex;align-items:center;min-height:44px;color:var(--green)}
+.halo-dialog{width:min(440px,92%);border:1px solid var(--line);padding:28px;box-shadow:0 24px 80px #09272440;border-radius:24px;color:var(--ink)}
+.halo-dialog::backdrop{background:#0f272363;backdrop-filter:blur(6px)}
+.halo-dialog h2{font-size:22px}
+.halo-dialog p{line-height:1.75;color:var(--muted);margin:16px 0}
+.halo-dialog button{margin-right:6px;margin-top:8px}
+.halo-dialog input{width:100%}
+@media(max-width:1140px){
+  :root{--side:182px}
+  .desktop .frame{width:calc(100% - 44px)}
+  .side-group a{padding-inline:12px;font-size:14px;gap:10px}
+  .desktop .life-today{grid-template-columns:minmax(0,1.13fr) minmax(330px,1fr)}
+  .halo-hero{background-position:65% center}
+  .desktop .life-talk,.desktop .life-plans{padding:18px}
+  .desktop .life-prompts button{padding:8px;font-size:12px}
+}
+@media(max-width:960px){
+  body.desktop{padding-left:0;padding-bottom:calc(74px + env(safe-area-inset-bottom))}
+  .sidebar{display:none}
+  .halo-bar{min-height:76px}
+  .halo-bar .halo-brand{display:inline-flex;font-size:24px}
+  .halo-bar .halo-brand img{width:32px;height:32px;border-radius:10px}
+  .bar-left h1{font-size:17px}
+  #dock{display:flex;position:fixed;background:#fffffff5;border-top:1px solid var(--line);left:0;right:0;bottom:0;z-index:6;padding:5px 6px calc(5px + env(safe-area-inset-bottom));margin:0;justify-content:space-around;gap:1px}
+  #dock a{display:flex;flex-direction:column;flex:1;gap:4px;font-size:12px;min-height:58px;justify-content:center;padding-inline:4px}
+  .jump{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}
+  .jump a{background:white;font-size:13px;border:1px solid var(--line);padding:0 12px;gap:7px}
+  .desktop #notice{bottom:90px}
+}
+@media(max-width:800px){
+  .desktop .frame{width:min(620px,calc(100% - 28px))}
+  .desktop .life-today,.guard-grid{grid-template-columns:minmax(0,1fr)}
+  .bar-left small,.bar-left h1,#privacyBtn span{display:none}
+  .bar-right button{padding:9px 12px}
+  .halo-hero{background-position:70% center;padding:22px;margin-bottom:16px}
+  .halo-hero::before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#072f32c4,transparent 87%)}
+  .halo-hero h2{font-size:27px;max-width:78%}
+  #todayInfo{font-size:14px;max-width:76%}
+  .hero-actions button{padding:10px 15px}
+  .phone .hero-actions{margin-top:0}
+  .desktop .columns{gap:16px}
+  .halo-bar{min-height:68px}
+  .guard-grid section{padding:20px}
+}
+@media(max-width:480px){
+ .bar-right{gap:6px}
+ .bar-right button{font-size:13px;padding:10px}
+ .halo-brand{gap:7px}
+ .halo-hero{background-position:65% center}
+ .halo-hero h2{max-width:79%;font-size:25px}
+ .halo-hero .hero-actions button{font-size:13px;padding:10px 11px;gap:5px}
+ .phone .life-card,.desktop .life-card{padding:16px}
+ .phone .hero{background-image:linear-gradient(90deg,#082f3599,transparent),url('/valley.svg')}
+ #modeBadge{font-size:11px}
+ .desktop .columns{grid-template-columns:minmax(0,1fr)}
+ #demo .hero{background-image:linear-gradient(90deg,#082f3599,transparent),url('/valley.svg')}
+}
+@media(max-width:370px){#modeBadge{max-width:26px}.bar-right{gap:4px}.halo-hero{padding:17px}.bar-left{gap:0}}
+
+#presetBox label{display:block;margin-bottom:6px}
+#presetBox select{width:100%}
+.writer{margin:auto;background:white;padding:clamp(18px,3vw,42px);border:1px solid var(--line);border-radius:22px;max-width:830px}
+.writer-intro,.writer-line,.writer-ideas{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.writer-intro img{border-radius:14px}
+.writer-intro h2{font-size:26px}
+.writer p,.writer small,.writer-line span{color:var(--muted)}
+.writer p{margin:16px 0;line-height:1.85}
+.writer-ideas{margin-bottom:24px}
+.writer-ideas button{border-radius:22px;font-size:14px;text-align:left}
+.writer textarea{display:block;width:100%;resize:vertical;margin:8px 0 16px;border:1px solid #b6c9bf;border-radius:16px;padding:16px;font:inherit;font-size:16px;color:var(--ink);background:#fafcfb}
+.writer-line span{margin-right:auto;font-size:13px}
+.writer #answer{white-space:pre-wrap;padding:20px 24px;border-radius:15px;background:#e9f5f0;line-height:1.9;margin-top:24px}
+.writer #answer.thinking{color:#196557}
+@media(max-width:540px){.writer-line span{width:100%}.writer-line #ask{flex:1}}

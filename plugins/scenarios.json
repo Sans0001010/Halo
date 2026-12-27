@@ -1,0 +1,12 @@
+[
+  {"name":"A04 闹钟停止", "events":["alarm"], "claims":[]},
+  {"name":"A04 按稍后取消已停闹钟", "events":["alarm","snooze","activity"], "claims":[]},
+  {"name":"A04 猫走过", "events":["cat","alarm","cat"], "claims":[]},
+  {"name":"A04 起夜又回床", "events":["activity","back_to_bed","alarm"], "claims":[]},
+  {"name":"A04 同源证据不累加", "events":["alarm","alarm","late_sync"], "claims":[]},
+  {"name":"A04 孤立活动不累加", "events":["activity","activity"], "claims":[]},
+  {"name":"A04 旧事件作废", "events":["alarm","advance","activity"], "claims":[]},
+  {"name":"A06 睡眠周期不随日历变动", "events":["alarm","activity","nap","awake","late_sync","midnight","awake","new_cycle","awake"], "claims":[2,9]},
+  {"name":"A06 午睡不能开启晨报", "events":["nap","alarm","activity","awake"], "claims":[]},
+  {"name":"A06 凌晨不触发", "events":["midnight","alarm","activity","new_cycle","activity","alarm"], "claims":[6]}
+]

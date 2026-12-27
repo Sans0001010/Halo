@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f6f2">
+  <meta name="referrer" content="no-referrer">
+  <title>Halo · 随身端</title>
+  <link rel="icon" href="/halo.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/halo.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Halo">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/life.css">
+  <link rel="stylesheet" href="/halo.css">
+  <script src="/life.js" defer></script>
+  <script src="/halo.js" defer></script>
+  <script src="/speech.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body class="phone">
+  <noscript>请启用 JavaScript 后打开遥控页。</noscript>
+  <header>
+    <div class="frame masthead">
+      <strong class="halo-brand"><img src="/halo.png" alt="">Halo</strong>
+      <span class="connection" role="status">尚未配对</span>
+    </div>
+  </header>
+  <main class="frame">
+    <div id="offline" role="alert" hidden></div>
+    <nav id="companionNav" hidden><a href="#listen">声音</a><a href="#today">对话与待办</a></nav>
+    <section class="panel" id="join">
+      <h1>连接电脑音箱</h1>
+      <p>声音从电脑播放。可试听、调音、停止和保存。对话与待办需在电脑上另行允许。</p>
+      <form id="joinForm">
+        <label for="code">电脑显示的一次性配对码</label>
+        <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" required>
+        <button class="primary" id="connect">请求配对</button>
+      </form>
+      <p class="hint" id="joinStatus" role="status"></p>
+      <details><summary>添加到 iPhone 主屏幕</summary><p>在 Safari 中轻点“分享”，选择“添加到主屏幕”，按需开启“作为网页 App 打开”。建议从主屏幕重新打开后再配对。</p></details>
+    </section>
+    <section class="console panel" id="player" aria-label="试听控制" hidden></section>
+    <div id="personal" hidden>
+      <div class="hero-actions"><button id="speakHere">前台语音</button><button id="quickStop">停止播放</button></div>
+      <div id="widgets"></div>
+    </div>
+  </main>
+  <footer class="frame">临时授权 · 可在电脑端撤销</footer>
+  <div id="notice" role="status" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

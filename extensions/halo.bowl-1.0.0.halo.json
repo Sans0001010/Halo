@@ -1,0 +1,24 @@
+{
+  "api": "halo.extension.v1",
+  "min_platform": "1.0.0",
+  "writes": [],
+  "actions": [],
+  "domains": [],
+  "retention_seconds": 0,
+  "cpu_ms": 800,
+  "memory_kib": 64,
+  "id": "halo.bowl",
+  "name": "猫粮余量",
+  "version": "1.0.0",
+  "engine": "food-tile.v1",
+  "reads": [
+    "synthetic.bowl.tile"
+  ],
+  "subscribes": [
+    "sim.bowl"
+  ],
+  "publishes": [
+    "sim.food.level"
+  ],
+  "threshold": 25
+}
