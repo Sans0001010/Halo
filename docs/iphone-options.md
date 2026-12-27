@@ -20,4 +20,4 @@
 | [AltStore Classic 与 AltServer](https://faq.altstore.io/altstore-classic/altserver) | Windows 主机经常开机时，可以通过同一 Wi-Fi 或 USB 尝试自动刷新 | 需要电脑端程序保持可用，需确认电脑、手机与 Apple 账号之间的信任 |
 | [Apple Xcode 和 Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account) | 有 Mac 时可直接编译本目录的 SwiftUI 工程，适合验证专用客户端 | 免费 Personal Team 的描述文件有效期 7 天，到期需重新配置。自动签名仍受有效期限制 |
 
-这些是使用条件比较。未安装第三方商店、VPN、证书或任何手机应用，未接触 Apple 账号和配对资料。项目自带 [原生工程](../ios/Halo.xcodeproj/project.pbxproj)，使用 SwiftUI 和受限 WKWebView，保留 Halo 图标，只允许已核对的本地 HTTPS 手机页面，禁用原生端摄像头与麦克风。Windows 的语法树检查不能代替 iOS SDK 编译和设备测试。无签名包、外网入口、锁屏通知或蜂窝网络中继。
+这些是使用条件比较。未安装第三方商店、VPN、证书或任何手机应用，未接触 Apple 账号和配对资料。项目自带 [原生工程](../ios/Halo.xcodeproj/project.pbxproj)，使用 SwiftUI 和受限 WKWebView，保留 Halo 图标，只允许已核对的本地 HTTPS 手机页面，禁用原生端摄像头与麦克风。[构建指南](../ios/README.md) 提供在 macOS 上编译设备版和用 Windows 检查未签名 IPA 的步骤。未提供开发者签名、外网入口、锁屏通知或蜂窝网络中继。
