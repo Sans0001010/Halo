@@ -17,11 +17,17 @@ for flag in ("NSAppTransportSecurity", "NSMicrophoneUsageDescription", "NSCamera
     assert flag not in plist
 assert plist["CFBundleDisplayName"] == "Halo"
 identifiers = set(re.findall(r"\b([A-F0-9]{24}) = \{\s*isa = ", config))
-assert len(identifiers) == 24 and identifiers == set(re.findall(r"\b[A-F0-9]{24}\b", config))
+assert len(identifiers) == len(re.findall(r"\b[A-F0-9]{24} = \{\s*isa = ", config))
+assert identifiers == set(re.findall(r"\b[A-F0-9]{24}\b", config))
 scheme = ElementTree.parse(project / "xcshareddata/xcschemes/Halo.xcscheme")
 for node in scheme.iter("BuildableReference"):
     assert node.attrib["BlueprintIdentifier"] in identifiers
-    assert node.attrib["BuildableName"] == "Halo.app"
+    assert node.attrib["BuildableName"] in {"Halo.app", "HaloUITests.xctest"}
+testable = scheme.find(".//TestableReference")
+assert testable is not None and testable.attrib["skipped"] == "NO"
+assert testable.find("BuildableReference").attrib["BlueprintName"] == "HaloUITests"
+assert 'SUPPORTED_PLATFORMS = iphonesimulator;' in config
+assert 'TEST_TARGET_NAME = Halo;' in config
 assert "PBXShellScriptBuildPhase" not in config
 assert config.count("IPHONEOS_DEPLOYMENT_TARGET = 18.4;") == 2
 assert config.count("INFOPLIST_FILE = Halo/Info.plist;") == 2
@@ -33,26 +39,37 @@ assert png[:8] == b"\x89PNG\r\n\x1a\n"
 assert struct.unpack(">IIBB", png[16:26]) == (1024, 1024, 8, 2)
 print("Info.plist, project references, shared Scheme and RGB app icon: OK")
 
-swift = sorted(root.rglob("*.swift"))
-assert len(swift) == 4
-for filename in src.glob("*.swift"):
+ui = root / "HaloUITests"
+swift = [*src.glob("*.swift"), *ui.glob("*.swift"), *root.glob("Checks/*.swift")]
+assert len(swift) == 6
+for filename in (*src.glob("*.swift"), *ui.glob("*.swift")):
     assert f"path = {filename.name};" in config
-web = (src / "HaloWebView.swift").read_text(encoding="utf8")
-assert "performDefaultHandling" in web and "cancelAuthenticationChallenge" in web
-assert ".nonPersistent()" in web and "decisionHandler(.deny)" in web
-assert "runOpenPanelWith" in web and "completionHandler(nil)" in web
-for forbidden in ("loadFileURL", "evaluateJavaScript", "WKUserScript", "WKScriptMessage",
-                  "URLCredential(", "useCredential", "openURL", "loadHTMLString"):
-    assert forbidden not in web
+app = (src / "HaloApp.swift").read_text(encoding="utf8")
+client = (src / "HaloClient.swift").read_text(encoding="utf8")
+demo = (src / "HaloDemo.swift").read_text(encoding="utf8")
 endpoint = (src / "HaloEndpoint.swift").read_text(encoding="utf8")
-assert "v1/work/speech" not in endpoint
-if (root.parent / "web/phone.html").exists():
-    page = (root.parent / "web/phone.html").read_text(encoding="utf8")
-    for href in re.findall(r'(?:src|href)="/([^"]+)"', page):
-        assert f'"{href}"' in endpoint, href
-    assert (root.parent / "web/halo.png").read_bytes() == png
-    print("Shared phone asset allowlist: OK")
-print("Native policy source checks: OK")
+tests = (ui / "HaloUITests.swift").read_text(encoding="utf8")
+for forbidden in ("WebKit", "WKWebView", "evaluateJavaScript", "loadHTMLString",
+                  "URLCredential(", "useCredential", "openURL", "AVCapture", "AVAudio"):
+    assert forbidden not in app + endpoint + client + demo
+for required in ("performDefaultHandling", "cancelAuthenticationChallenge", "completionHandler(nil)",
+                 "URLSessionConfiguration.ephemeral", "urlCache = nil", "httpCookieStorage = nil",
+                 "urlCredentialStorage = nil", "allowsCellularAccess = false",
+                 "invalidateAndCancel", "session.data(for: request)"):
+    assert required in client
+assert all(header in endpoint for header in ("Origin", "Authorization", "X-Control-Epoch", "X-Request-ID"))
+assert set(re.findall(r'"(/v1/[^"]*)"', endpoint)) == {
+    "/v1/pair", "/v1/state", "/v1/voice/preview", "/v1/playback/stop",
+    "/v1/audio/volume", "/v1/audio/profiles/", "/v1/work/life"
+}
+assert demo.startswith("#if targetEnvironment(simulator)") and demo.strip().endswith("#endif")
+assert all(word not in demo for word in ("URLSession", "URLRequest", "UserDefaults", "FileManager"))
+assert "-HaloSimulatorDemo" in client and "-HaloSimulatorDemo" in tests
+assert client.index("if let fixture") < client.index("URLSessionConfiguration.ephemeral")
+assert "XCUIScreen.main.screenshot()" in tests and ".keepAlways" in tests
+for name in re.findall(r'(?:press|checkLabel)\("([^"]+)"', tests):
+    assert 'accessibilityIdentifier("' + name.removesuffix("lesson") + '"' in app, name
+print("Native SwiftUI, URLSession, simulator fixture and UI test source checks: OK")
 
 try:
     from openstep_parser import OpenStepDecoder
@@ -63,13 +80,22 @@ else:
     objects = graph["objects"]
     assert set(objects) == identifiers
     targets = objects[graph["rootObject"]]["targets"]
-    assert len(targets) == 1
-    assert targets[0] == scheme.find(".//BuildableReference").attrib["BlueprintIdentifier"]
-    phases = objects[targets[0]]["buildPhases"]
-    linked = {objects[objects[identifier]["fileRef"]]["path"]
-              for phase in phases for identifier in objects[phase]["files"]}
-    assert linked == {file.name for file in src.glob("*.swift")} | {"Assets.xcassets"}
-    print("OpenStep project graph: OK")
+    assert len(targets) == 2
+    target_map = {objects[t]["name"]: t for t in targets}
+    assert set(target_map) == {"Halo", "HaloUITests"}
+    for node in scheme.iter("BuildableReference"):
+        assert node.attrib["BlueprintIdentifier"] == target_map[node.attrib["BlueprintName"]]
+    for name, folder in (("Halo", src), ("HaloUITests", ui)):
+        phases = objects[target_map[name]]["buildPhases"]
+        linked = {objects[objects[identifier]["fileRef"]]["path"]
+                  for phase in phases for identifier in objects[phase]["files"]}
+        expected = {file.name for file in folder.glob("*.swift")}
+        if name == "Halo":
+            expected.add("Assets.xcassets")
+        assert linked == expected
+    dependency, = objects[target_map["HaloUITests"]]["dependencies"]
+    assert objects[dependency]["target"] == target_map["Halo"]
+    print("OpenStep project graph, 2 targets and UI test dependency: OK")
 try:
     from tree_sitter import Language, Parser
     import tree_sitter_swift
@@ -80,5 +106,5 @@ else:
     for file in swift:
         ast = parser.parse(file.read_bytes())
         assert not ast.root_node.has_error, file
-    print("Swift syntax trees: OK (4 files)")
+    print(f"Swift syntax trees: OK ({len(swift)} files)")
 print("No binary or device test performed. Build with the iOS SDK on macOS.")

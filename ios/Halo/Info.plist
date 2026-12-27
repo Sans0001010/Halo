@@ -23,7 +23,7 @@
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>仅连接你输入并核实的家庭电脑，打开 Halo 配对页，在授权范围内使用文字会话和电脑音箱试听。不会搜索其他设备。</string>
+    <string>仅连接你输入并核实的家庭电脑，通过本地接口完成配对，在授权范围内使用文字会话和电脑音箱试听。不会搜索其他设备。</string>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>

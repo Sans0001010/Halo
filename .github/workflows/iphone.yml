@@ -1,7 +1,15 @@
-name: Build Halo for iPhone
+name: Halo iPhone · Simulator or unsigned device build
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Test in Apple Simulator or build an unsigned device IPA
+        type: choice
+        options:
+          - simulator
+          - device
+        default: simulator
+        required: true
       image:
         description: Standard macOS build environment
         type: choice
@@ -19,7 +27,55 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  simulator:
+    if: ${{ inputs.mode == 'simulator' }}
+    runs-on: ${{ inputs.image == 'macos-15' && 'macos-15' || 'macos-26' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check Swift sources and select an available iPhone
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          python3 -B ios/verify_project.py
+          xcrun swiftc ios/Halo/HaloEndpoint.swift ios/Checks/main.swift -o "$RUNNER_TEMP/check-endpoints"
+          "$RUNNER_TEMP/check-endpoints"
+          python3 -B tools/apple_simulator.py
+      - name: Run native SwiftUI tests in Apple's iOS Simulator
+        run: |
+          set -euo pipefail
+          xcrun simctl boot "$HALO_SIMULATOR"
+          xcrun simctl bootstatus "$HALO_SIMULATOR" -b
+          xcodebuild -project ios/Halo.xcodeproj -scheme Halo -configuration Debug \
+            -destination "platform=iOS Simulator,id=$HALO_SIMULATOR" \
+            -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
+            -derivedDataPath "$RUNNER_TEMP/Derived" \
+            -resultBundlePath "$RUNNER_TEMP/Simulator.xcresult" \
+            test | tee "$RUNNER_TEMP/test.log"
+          grep -E 'Executed [1-9][0-9]* tests?, with 0 failures' "$RUNNER_TEMP/test.log" | tail -1 >> "$GITHUB_STEP_SUMMARY"
+      - name: Export only simulator test attachments
+        if: ${{ always() }}
+        run: |
+          set -eu
+          if test -d "$RUNNER_TEMP/Simulator.xcresult"; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Simulator.xcresult" --output-path "$RUNNER_TEMP/screens"
+          fi
+      - name: Keep UI test evidence for seven days
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Halo-Simulator
+          path: |
+            ${{ runner.temp }}/screens/**/*.png
+            ${{ runner.temp }}/screens/**/*.jpg
+            ${{ runner.temp }}/screens/**/*.jpeg
+            ${{ runner.temp }}/screens/**/manifest.json
+          retention-days: 7
+          if-no-files-found: warn
   iphone:
+    if: ${{ inputs.mode == 'device' }}
     runs-on: ${{ inputs.image == 'macos-15' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 20
     steps:
