@@ -1,5 +1,5 @@
 """A single foreground recording grant. Audio backends are imported only after consent."""
-from PySide6.QtCore import QEvent, QTimer, Qt, QElapsedTimer
+from PySide6.QtCore import QEvent, QTimer, Qt, QElapsedTimer, Signal
 from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
 
 
@@ -26,6 +26,7 @@ def _pcm16(raw, rate, channels, kind):
 
 
 class VoiceInput(QDialog):
+    confirmed=Signal(str,str)
     def __init__(self, api, parent=None):
         super().__init__(parent)
         self.api = api
@@ -176,6 +177,8 @@ class VoiceInput(QDialog):
     def _submitted(self, version, result):
         if version != self.version:
             return
+        if result and result.get('reply'):
+            self.confirmed.emit(self.entry.text().strip(), result['reply'])
         if result and result.get('meal'):
             self.api.notice('餐食意图已识别，请在生活页核对后手动保存。')
         self.accept()

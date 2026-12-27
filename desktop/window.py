@@ -1,10 +1,12 @@
-from datetime import datetime
+from PySide6.QtGui import QShortcut, QKeySequence
+from PySide6.QtWidgets import QMenu,QLineEdit,QSizePolicy
+from .chat import ChatPage
+from .chat_style import tool,icon,HaloMark
 from PySide6.QtCore import Qt,QSize,QTimer
-from PySide6.QtGui import QIcon,QPixmap,QPainter
-from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QMainWindow,QWidget,QStackedWidget,QFrame,QApplication
-from .theme import ASSET,button,label,scroll,line,layout,card
-from .today import TodayPage,WriterPage
+from .theme import ASSET,button,label,scroll,line,layout,card,erase
+from .today import TodayPage
 from .sound import ListenPage,BUSY
 from .observation import DemoPage,ScenesPage,HomePage
 from .organizer import LifePage,MemoryPage,PlatformPage
@@ -27,7 +29,7 @@ class GuardPage(QWidget):
         p.addLayout(line(button("音箱和手机",lambda:api.go("listen")),button("查看设备范围",lambda:api.go("home")),self.cut,None))
         p=card(outer,"数据与操作")
         for t in ("语音需逐次确认，前台最多 8 秒，转写需核对。无后台录音或家庭视频输入。",
-                  "待办、手记和对话保存在当前 Windows 账户。本地问答只处理单次输入，不自动写入时间线。",
+                  "待办与管家指令保存在当前 Windows 账户。模型问答只在本窗口内保留，最多参考当前对话最近三轮，关窗或进入隐私模式后清除。",
                   "摄像头、健康、日历和付费服务未连接。插件演练只使用虚构目标，自动发布关闭。"):
             p.addWidget(label(t,"muted",wrap=True))
         outer.addStretch()
@@ -49,8 +51,8 @@ class GuardPage(QWidget):
             ("前台语音授权中" if s["active"] else "无后台采集"))
 
 PAGES={
- "today":("今天", TodayPage, "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 7v5l3 2"),
- "writer":("本地问答",WriterPage,"M3 5q0-2 2-2h14q2 0 2 2v11q0 2-2 2H9l-6 4zM8 9h8m-8 4h5"),
+ "chat":("对话",ChatPage,"chat"),
+ "today":("待办", TodayPage, "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 7v5l3 2"),
  "life":("生活与成长",LifePage,"M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z"),
  "memory":("私人时间线",MemoryPage,"M7 4h13v16H7zM3 7h5M3 12h5M3 17h5M11 8h5M11 12h3"),
  "listen":("声音与手机",ListenPage,"M3 10v4M7 6v12M12 3v18M17 7v10M21 10v4"),
@@ -61,14 +63,12 @@ PAGES={
  "controls":("权限与隐私",GuardPage,"M12 2 4 5v6q0 6 8 11 8-5 8-11V5Z M8 12l3 3 5-6")
 }
 
-def icon(d):
-    data=('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="#25665b" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="'+d+'"/></svg>').encode()
-    im=QPixmap(48,48)
-    im.fill(Qt.GlobalColor.transparent)
-    painter=QPainter(im)
-    QSvgRenderer(data).render(painter)
-    painter.end()
-    return QIcon(im)
+
+def item(title, glyph, fn):
+    b=button("  "+title, fn, "nav")
+    b.setIcon(icon(glyph))
+    b.setIconSize(QSize(19,19))
+    return b
 
 
 class MainWindow(QMainWindow):
@@ -76,146 +76,304 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.api=api
         self.setWindowIcon(QIcon(str(ASSET/"halo.png")))
-        self.setMinimumSize(870,580)
-        self.resize(1280,850)
-        self.nav={}
+        self.setMinimumSize(410,470)
+        self.resize(1120,780)
+        self.active="chat"
+        self.last=None
+        self.online_state=False
         self.pages={}
         self.boxes={}
-        self.last=None
-        self.active="today"
-        self.session=None
+        self.nav={}
+        self.wide=True
+        self.pinned=True
+        self.compact_open=False
         root=QWidget()
         root.setObjectName("desk")
         self.setCentralWidget(root)
-        pane=layout(root,h=True,gap=0)
-        side=QWidget()
-        side.setObjectName("side")
-        side.setFixedWidth(192)
-        pane.addWidget(side)
-        nav=layout(side,pad=13,gap=3)
-        mark=label()
-        mark.setPixmap(QPixmap(str(ASSET/"halo.png")).scaled(37,37,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
-        nav.addSpacing(7)
-        nav.addLayout(line(mark,label("Halo","brand"),None,gap=11))
-        nav.addSpacing(8)
-        for key,(name,_,drawing) in PAGES.items():
-            if key in ("today","listen","platform"):
-                nav.addSpacing(10)
-                nav.addWidget(label("   "+{"today":"个人空间","listen":"家与日常","platform":"管理"}[key],"muted"))
-            b=button("   "+name,lambda k=key:self.go(k),"nav")
-            b.setIcon(icon(drawing))
-            b.setIconSize(QSize(19,19))
-            b.setCheckable(True)
-            self.nav[key]=b
-            nav.addWidget(b)
-        nav.addStretch()
-        self.online=label("正在连接主机","context")
-        nav.addWidget(self.online)
-        body=layout(pad=22,gap=15)
-        pane.addLayout(body,1)
-        self.title=label("今天","bar")
-        self.date=label("","muted")
-        self.privacy=button("隐私模式",self.protect)
-        self.stop=button("停止播放",self.halt,"danger")
-        body.addLayout(line(self.title,self.date,None,
-             label("无声演示" if api.demo else "本机运行","context"),self.privacy,self.stop,gap=12))
+        horizontal=layout(root,h=True,gap=0)
+        self.side=QWidget()
+        self.side.setObjectName("side")
+        self.side.setFixedWidth(236)
+        horizontal.addWidget(self.side)
+        nav=layout(self.side,pad=12,gap=2)
+        self.close_panel=tool("panel","收起侧栏",self.toggle_side,size=34,glyph=19)
+        head=line(HaloMark(28),label("Halo","brand"),None,self.close_panel)
+        head.setContentsMargins(9,1,1,0)
+        nav.addLayout(head)
+        nav.addSpacing(13)
+        self.new_btn=item("新对话","new",self.new_chat)
+        self.new_btn.setToolTip("新对话  Ctrl+N")
+        nav.addWidget(self.new_btn)
+        self.search_btn=item("搜索对话","search",self.search)
+        self.search_btn.setToolTip("在本次窗口的聊天中搜索  Ctrl+K")
+        nav.addWidget(self.search_btn)
+        self.find=QLineEdit()
+        self.find.setPlaceholderText("搜索本次对话")
+        self.find.setAccessibleName("搜索对话内容")
+        self.find.setClearButtonEnabled(True)
+        self.find.textChanged.connect(self.recent)
+        self.find.hide()
+        nav.addWidget(self.find)
+        self.nav["today"]=item("待办","tasks",lambda:self.go("today"))
+        self.nav["today"].setCheckable(True)
+        nav.addWidget(self.nav["today"])
+        nav.addSpacing(21)
+        caption=self.recents_label=label("  最近对话","quiet")
+        caption.setToolTip("仅当前窗口。退出或开启隐私模式后清除模型对话。")
+        nav.addWidget(caption)
+        nav.addSpacing(6)
+        history=QWidget()
+        self.listing=layout(history,gap=2)
+        self.recents=scroll(history)
+        self.recents.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        nav.addWidget(self.recents,1)
+        self.tools=item("设置与工具","settings",self.options)
+        nav.addWidget(self.tools)
+        self.menu=QMenu(self)
+        for key in ("listen","controls","life","memory","home","demo","scenes","platform"):
+            if key in ("life","demo"):
+                self.menu.addSeparator()
+            title,_,path=PAGES[key]
+            action=self.menu.addAction(icon(path),title)
+            action.triggered.connect(lambda checked=False,k=key:self.go(k))
+            self.nav[key]=action
+        self.body=QWidget()
+        horizontal.addWidget(self.body,1)
+        body=layout(self.body,gap=0)
+        self.menu_btn=tool("panel","打开侧栏",self.toggle_side,size=36,glyph=20)
+        self.back=tool("back","返回对话",lambda:self.go("chat"),size=36,glyph=21)
+        self.nav["chat"]=self.back
+        self.title=label("","bar")
+        self.title.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        self.title.setMinimumWidth(38)
+        self.badge=label("无声演示" if api.demo else "","quiet")
+        self.badge.setVisible(api.demo)
+        self.privacy=tool("private","开启隐私模式",self.protect,size=36,glyph=19)
+        self.stop=button("停止",self.halt,"danger")
+        self.stop.hide()
+        self.quick=tool("new","新对话",self.new_chat,size=36)
+        self.extra=tool("more","设置与工具",self.options,size=36,glyph=20)
+        actions=line(self.menu_btn,self.back,(self.title,1),self.badge,self.stop,self.privacy,
+                     self.quick,self.extra,gap=6)
+        actions.setContentsMargins(15,11,16,9)
+        body.addLayout(actions)
         self.stack=QStackedWidget()
         body.addWidget(self.stack,1)
         self.offline=QWidget()
-        off=layout(self.offline,pad=16)
-        off.addStretch()
-        p=card(off,"正在连接 Halo")
-        self.reason=label("本机服务首次启动需要加载中文语音。请稍候…","muted",wrap=True)
-        p.addWidget(self.reason)
-        p.addLayout(line(button("重新连接",api.poll),None))
-        off.addStretch()
+        offline=layout(self.offline,pad=16)
+        offline.addStretch()
+        offline.addWidget(HaloMark(52),0,Qt.AlignCenter)
+        self.reason=label("正在连接 Halo…","muted",wrap=True)
+        self.reason.setAlignment(Qt.AlignCenter)
+        offline.addWidget(self.reason)
+        offline.addWidget(button("重新连接",api.poll),0,Qt.AlignCenter)
+        offline.addStretch()
         self.stack.addWidget(self.offline)
-        self.footer=label("仅本机处理    ·    无后台采集    ·    付费调用与自动发布已关闭","muted")
-        body.addWidget(self.footer)
         self.toast=label("","notice",wrap=True)
         self.toast.setParent(root)
         self.toast.hide()
         self.timer=QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.toast.hide)
-        self.online_state=False
+        self.privacy.setEnabled(False)
+        self.go("chat")
+        for key,fn in (("Ctrl+N",self.new_chat),("Ctrl+K",self.search),
+                       ("Ctrl+B",self.toggle_side),("Esc",self.escape)):
+            shortcut=QShortcut(QKeySequence(key),self)
+            shortcut.activated.connect(fn)
         api.alert.connect(self.notice)
         api.navigate.connect(self.go)
         api.updated.connect(self.refresh)
-        self.go("today")
-        self.privacy.setEnabled(False)
-        self.stop.setEnabled(False)
+        self.recent()
+        self.panel()
+
+    def options(self):
+        if self.side.isVisible():
+            pos=self.tools.mapToGlobal(self.tools.rect().topLeft())
+            pos.setY(pos.y()-self.menu.sizeHint().height()-5)
+        else:
+            pos=self.extra.mapToGlobal(self.extra.rect().bottomRight())
+            pos.setX(pos.x()-self.menu.sizeHint().width())
+        self.menu.popup(pos)
+
+    def toggle_side(self):
+        if self.wide:
+            self.pinned=not self.pinned
+        else:
+            self.compact_open=not self.compact_open
+        self.panel()
+
+    def panel(self):
+        visible=self.pinned if self.wide else self.compact_open
+        self.side.setVisible(visible)
+        self.body.setVisible(self.wide or not visible)
+        self.menu_btn.setVisible(not visible)
+        self.extra.setVisible(not visible)
+        self.quick.setVisible(not visible and self.width()>=490)
+        self.side.setFixedWidth(236 if self.wide else self.width())
+        self.heading()
+
+    def search(self):
+        if not self.side.isVisible():
+            self.toggle_side()
+        show=not self.find.isVisible()
+        self.find.setVisible(show)
+        if show:
+            self.find.setFocus()
+            self.find.selectAll()
+        else:
+            self.find.clear()
+
+    def escape(self):
+        if self.find.isVisible():
+            self.search()
+        elif self.compact_open and not self.wide:
+            self.toggle_side()
+        elif self.active!="chat":
+            self.go("chat")
+
+    def new_chat(self):
+        self.go("chat")
+        if self.online_state:
+            self.pages["chat"].begin()
+
+    def pick(self,thread):
+        self.go("chat")
+        if self.online_state:
+            self.pages["chat"].begin(thread)
+
+    def recent(self):
+        erase(self.listing)
+        chat=self.pages.get("chat")
+        query=self.find.text().strip().casefold()
+        count=0
+        if chat:
+            for thread in chat.threads:
+                first=thread.turns[0].q if thread.turns else thread.draft
+                if query and not (query in thread.draft.casefold() or
+                        any(query in (t.q+"\n"+t.a).casefold() for t in thread.turns)):
+                    continue
+                title=" ".join(first.split())
+                name=self.title.fontMetrics().elidedText(title,Qt.ElideRight,165)
+                b=button(name.replace("&","&&"),lambda t=thread:self.pick(t),"nav")
+                b.setToolTip(title)
+                b.setCheckable(True)
+                b.setChecked(thread is chat.thread and self.active=="chat")
+                self.listing.addWidget(b)
+                count+=1
+        self.recents_label.setVisible(bool(count or query))
+        if query and not count:
+            self.listing.addWidget(label("  没有匹配的对话","quiet"))
+        self.listing.addStretch()
+        self.heading()
+
+    def heading(self):
+        if self.active!="chat":
+            self.title.setText(PAGES[self.active][0])
+            return
+        chat=self.pages.get("chat")
+        title=""
+        if chat and chat.thread.turns:
+            title=" ".join(chat.thread.turns[0].q.split())
+        if not title:
+            title="" if self.side.isVisible() else "Halo"
+        self.title.setText(self.title.fontMetrics().elidedText(title,Qt.ElideRight,max(64,self.body.width()-300)))
 
     def notice(self,text):
         if not self.api.state:
             self.reason.setText(text)
             return
         self.toast.setText(text)
-        self.toast.setFixedWidth(min(560,self.width()-250))
+        self.toast.setFixedWidth(min(530,self.width()-48,self.toast.fontMetrics().horizontalAdvance(text)+44))
         self.toast.adjustSize()
-        self.toast.move((self.width()-self.toast.width()+165)//2,self.height()-self.toast.height()-50)
+        origin=self.body.x() if self.body.isVisible() else 0
+        self.toast.move((self.width()+origin-self.toast.width())//2,13)
         self.toast.raise_()
         self.toast.show()
-        self.timer.start(4000)
+        self.timer.start(4200)
 
     def protect(self):
-        if self.api.state.get("speech",{}).get("privacy"):self.go("controls")
-        else:self.api.act("senses","privacy",{"enabled":True})
+        if self.api.state.get("speech",{}).get("privacy"):
+            self.go("controls")
+        else:
+            self.api.act("senses","privacy",{"enabled":True})
 
     def halt(self):
-        if "listen" in self.pages:self.pages["listen"].debounce.stop()
+        if "listen" in self.pages:
+            self.pages["listen"].debounce.stop()
         self.api.send("playback/stop")
 
     def go(self,key):
-        if key not in PAGES:return
+        if key=="writer":
+            key="chat"
+        if key not in PAGES:
+            return
         self.active=key
+        self.compact_open=False
+        self.panel()
+        self.nav["today"].setChecked(key=="today")
+        self.back.setVisible(key!="chat")
+        self.heading()
         name,cls,_=PAGES[key]
-        for k,b in self.nav.items():b.setChecked(k==key)
-        self.title.setText(name)
-        self.setWindowTitle("Halo  ·  "+name+("  |  无声演示" if self.api.demo else ""))
-        if not self.api.state:return
+        self.setWindowTitle("Halo"+("  ·  "+name if key!="chat" else "")+("  |  无声演示" if self.api.demo else ""))
+        if not self.api.state:
+            return
         if key not in self.pages:
-            self.pages[key]=cls(self.api)
-            self.boxes[key]=scroll(self.pages[key])
-            self.stack.addWidget(self.boxes[key])
+            page=self.pages[key]=cls(self.api)
+            if key=="chat":
+                page.historyChanged.connect(self.recent)
+                box=page
+            else:
+                wrapper=QWidget()
+                l=layout(wrapper,gap=0)
+                l.setContentsMargins(19,10,19,20)
+                l.addWidget(page)
+                box=scroll(wrapper)
+            self.boxes[key]=box
+            self.stack.addWidget(box)
         self.stack.setCurrentWidget(self.boxes[key])
         self.pages[key].refresh(self.api.state)
+        if key=="chat":
+            self.pages[key].input.setFocus()
+        self.recent()
 
     def refresh(self,data):
         flags=data.get("speech",{})
         guest=bool(flags.get("guest"))
         privacy=bool(flags.get("privacy"))
-        hide=not data or (guest,privacy)!=self.last
-        if hide:
+        if not data or (guest,privacy)!=self.last:
             self.toast.clear()
             self.toast.hide()
-            for p in self.pages.values():p.refresh({})
+            self.find.clear()
+            self.find.hide()
+            for page in self.pages.values():
+                page.refresh({})
         self.last=(guest,privacy)
         self.privacy.setEnabled(bool(data))
-        self.privacy.setText("隐私已开启" if privacy else "隐私模式")
-        self.online.setText("●  主机在线" if data else "主机离线")
+        self.privacy.setToolTip("查看隐私模式" if privacy else "开启隐私模式")
+        self.privacy.setAccessibleName(self.privacy.toolTip())
         if not data:
             self.stack.setCurrentWidget(self.offline)
             self.online_state=False
-            self.stop.setEnabled(False)
+            self.stop.hide()
             return
-        self.date.setText(datetime.now().strftime("%m 月 %d 日  ")+"星期"+"一二三四五六日"[datetime.now().weekday()])
         busy=data["audio"]["playback"]["state"] in BUSY
         writing=data.get("writer",{}).get("busy")
-        self.stop.setEnabled(bool(busy or writing or flags.get("active")))
+        self.stop.setVisible(bool(busy or (writing and self.active!="chat") or flags.get("active")))
         self.stop.setText("全部停止" if writing else "停止播放")
-        self.footer.setText(("前台语音授权中" if flags.get("active") else "无后台采集")+"    ·    付费调用与自动发布已关闭    ·    关闭窗口后可从托盘退出主机")
         if not self.online_state:
             self.online_state=True
             self.go(self.active)
         else:
             self.pages[self.active].refresh(data)
+            if self.active!="chat" and "chat" in self.pages:
+                self.pages["chat"].refresh(data)
 
     def resizeEvent(self,event):
-        small=self.height()<710
-        if hasattr(self,"nav"):
-            for b in self.nav.values():
-                b.setStyleSheet("min-height:21px;padding:3px 14px" if small else "")
+        self.wide=self.width()>=960
+        if hasattr(self,"body"):
+            self.panel()
+            self.heading()
         super().resizeEvent(event)
 
     def closeEvent(self,event):

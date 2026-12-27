@@ -58,21 +58,74 @@ class DesktopFlow(unittest.TestCase):
         for width,height in ((1280,850),(948,640)):
             self.w.resize(width,height)
             for key in PAGES:
-                self.w.nav[key].click()
+                if key in ("chat","today"):
+                    self.w.nav[key].click()
+                else:
+                    self.w.nav[key].trigger()
                 QTest.qWait(40)
                 self.assertEqual(self.w.active,key)
-                self.assertEqual(self.w.boxes[key].horizontalScrollBar().maximum(),0,(key,width))
-        self.w.go("today")
-        page=self.w.pages["today"]
-        page.input.setText("测试草稿")
+                box=self.w.boxes[key]
+                if key=="chat":
+                    box=box.history
+                self.assertEqual(box.horizontalScrollBar().maximum(),0,(key,width))
+        self.w.go("chat")
+        page=self.w.pages["chat"]
+        page.input.setPlainText("测试草稿")
         self.online=False
         self.api.poll()
         self.wait(lambda:not self.w.online_state)
-        self.assertEqual(page.input.text(),"")
+        self.assertEqual(page.input.toPlainText(),"")
         self.assertFalse(self.api.state)
         self.online=True
         self.api.poll()
         self.wait(lambda:self.w.online_state)
+
+    def test_main_chat_history_search_narrow_and_restore(self):
+        w=self.w
+        self.assertEqual(w.active,"chat")
+        chat=w.pages["chat"]
+        self.assertTrue(chat.call.isVisible() and not chat.submit.isVisible())
+        chat.input.setPlainText("今天有什么安排？")
+        self.assertTrue(chat.submit.isVisible() and not chat.call.isVisible())
+        chat.submit.click()
+        self.wait(lambda:chat.pending is None and len(chat.thread.turns)==1)
+        old=chat.thread
+        self.assertIn("交项目",old.turns[0].a)
+        w.new_btn.click()
+        self.assertFalse(chat.thread.turns)
+        w.search_btn.click()
+        w.find.setText("交项目")
+        self.assertEqual(w.listing.count(),2)
+        w.listing.itemAt(0).widget().click()
+        self.assertIs(chat.thread,old)
+        w.search_btn.click()
+        w.resize(436,650)
+        QTest.qWait(80)
+        self.assertFalse(w.side.isVisible())
+        self.assertTrue(chat.frame.isVisible())
+        w.menu_btn.click()
+        self.assertTrue(w.side.isVisible())
+        w.close_panel.click()
+        self.assertTrue(w.body.isVisible())
+        chat.set_temporary(True)
+        chat.send("今天有什么安排？")
+        self.wait(lambda:chat.pending is None and bool(chat.temporary_result.text()))
+        self.assertEqual(len(chat.thread.turns),1)
+        self.assertEqual(len(chat.view["messages"]),1)
+        w.new_chat()
+        self.assertFalse(chat.temporary_result.text())
+        w.go("today")
+        w.back.click()
+        self.assertEqual(w.active,"chat")
+
+    def test_voice_dialog_demo_verified_shortcut_returns_to_chat(self):
+        chat=self.w.pages["chat"]
+        chat.speak.click()
+        self.wait(lambda:chat.dialog is not None and chat.dialog.phase=="review")
+        chat.dialog.action.click()
+        self.wait(lambda:chat.dialog is None and chat.thread.turns)
+        self.assertIn("交项目",chat.thread.turns[-1].a)
+        self.assertIsNone(self.host.listen_ticket)
 
     def test_Qt_A01_silent_select_gain_stop_save_reconnect(self):
         self.w.go("listen")
@@ -120,7 +173,9 @@ class DesktopFlow(unittest.TestCase):
                  uuid4().hex,h.epoch)
         self.api.poll()
         self.wait(lambda:not page.view["tasks"][-1]["active"])
-        page.chat("今天第一件事是什么")
+        self.w.go("chat")
+        page=self.w.pages["chat"]
+        page.send("今天第一件事是什么")
         self.wait(lambda:page.view["messages"])
         self.w.privacy.click()
         self.wait(lambda:self.api.state["speech"]["privacy"])
@@ -129,5 +184,6 @@ class DesktopFlow(unittest.TestCase):
         self.w.go("controls")
         self.w.pages["controls"].guest.click()
         self.wait(lambda:self.api.state["speech"]["guest"])
-        self.w.go("today")
-        self.assertEqual(page.history.toPlainText(),"")
+        self.w.go("chat")
+        self.assertFalse(page.thread.turns)
+        self.assertFalse(page.threads)

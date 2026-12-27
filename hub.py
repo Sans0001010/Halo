@@ -1,4 +1,5 @@
 """Joined workspace. Only this layer converts a paired phone into a scoped companion."""
+import re
 import secrets
 import time
 from life import Life
@@ -10,6 +11,17 @@ from playback import require
 from pairing import Denied, equals
 
 
+def spoken_answer(answer):
+    """Use only model output. Never read a cut-off sentence or an empty utterance."""
+    line = " ".join(answer.split())
+    if len(line) > 95:
+        end = re.search(r"[。！？!?]", line[:95])
+        require(end, "回答首句较长，请在屏幕查看。")
+        line = line[:end.end()]
+    require(re.search(r"[\u3400-\u9fff]", line), "回答没有可朗读的中文内容，请在屏幕查看。")
+    return line
+
+
 class Workspace:
     def setup(self, folder):
         self.life = Life(folder, demo=self.demo)
@@ -18,6 +30,8 @@ class Workspace:
         self.recognizer = LocalInput()
         self.writer = LocalWriter()
         self.listen_ticket = None
+        self.transcribing = False
+        self.answer_run = None
         self.last_tick = 0
         self.apply_privacy()
 
@@ -60,12 +74,13 @@ class Workspace:
         view.update(life=self.life.view(actual), role=actual, speech=dict(
             available=self.recognizer.available and not self.demo and not self.privacy and not self.guest,
             ready=bool(getattr(self.sound.voice,'mandarin',None)),
-            active=bool(self.listen_ticket), privacy=self.privacy, guest=self.guest))
+            active=bool(self.listen_ticket) or self.transcribing, privacy=self.privacy, guest=self.guest,
+            call_supported=role == 'desktop'))
 
     def check_audio_policy(self, action):
-        if (self.guest or self.privacy) and action in {'preview','issue','approve','reply','arm','save','preset','select','default'}:
+        if (self.guest or self.privacy) and action in {'preview','issue','approve','reply','answer','arm','save','preset','select','default'}:
             raise Denied("隐私或访客模式已阻止外放和配对。")
-        if self.listen_ticket and action in {'preview','reply'}:
+        if (self.listen_ticket or self.transcribing) and action in {'preview','reply','answer'}:
             raise Denied("前台语音正在进行，已暂停外放。")
 
     def authorized(self, role, action):
@@ -96,8 +111,16 @@ class Workspace:
                 self.writer.stop(clear=action=='clear')
             elif action=='ask' and set(params)=={'text'}:
                 self.writer.ask(params['text'])
+            elif action == 'ask' and set(params) == {'text', 'context'}:
+                require(type(params['context']) is list, "会话上下文必须是问答列表。")
+                self.writer.ask(params['text'], context=params['context'])
             else:
                 raise Denied('仅支持本地问答。')
+            # A new turn, cancellation or clearing invalidates speech for the previous
+            # generation. Do not interrupt a separate preview or morning broadcast.
+            if self.answer_run and self.answer_run == self.sound.run_id:
+                self.sound.stop()
+            self.answer_run = None
             return {}
         if name == 'life':
             result = self.life.act(action, params, actual)
@@ -111,18 +134,25 @@ class Workspace:
             self.authorized(role, action)
             if action == 'arm' and not params:
                 require(self.recognizer.available and not self.demo, "离线识别未启用。")
+                require(not self.transcribing, "本机正在识别，请稍后再试。")
                 self.stop(cancel_writer=False)
                 ticket = secrets.token_urlsafe(24)
                 self.listen_ticket = token, ticket, time.monotonic()+20
                 return {"ticket":ticket}
-            if action == 'reply' and actual == 'desktop':
-                state = self.life.view('desktop')
-                text = state.get("reply")
-                require(params == {"revision":state["revision"]} and text, "回复已变化，请重新核对。")
+            if action in ('reply', 'answer') and actual == 'desktop':
+                if action == 'answer':
+                    require(set(params) == {'generation'}, "请核对当前回答编号。")
+                    text = spoken_answer(self.writer.answer_for_speech(params['generation']))
+                else:
+                    state = self.life.view('desktop')
+                    text = state.get("reply")
+                    require(params == {"revision":state["revision"]} and text, "回复已变化，请重新核对。")
                 require(self.sound.profiles.get(self.sound.profile) == self.sound.current, "请先在声音页试听并保存当前档。")
                 require(self.demo or getattr(self.sound.voice,"mandarin",None), "中文声线不可用。")
                 require(len(text) <= 95, "这条回复较长，请在屏幕查看。")
                 self.sound.play(0, 'desktop', reply=text)
+                if action == 'answer':
+                    self.answer_run = self.sound.run_id
                 return {"message":"已请求从电脑朗读。"}
         raise Denied('未开放该操作。')
 
@@ -136,12 +166,16 @@ class Workspace:
                 raise Denied("本次前台授权已失效。")
             epoch = self.epoch
             self.listen_ticket = None
+            self.transcribing = True
         try:
             text = self.recognizer.transcribe(data)
         except ValueError:
             raise
         except Exception:
             raise ValueError("本地识别不可用，请改用文字。") from None
+        finally:
+            with self.lock:
+                self.transcribing = False
         with self.lock:
             require(self.tick() and self.epoch == epoch and not self.privacy and not self.guest
                     and (equals(self.desktop,token) or (self.pair.companion and equals(self.pair.token,token))),

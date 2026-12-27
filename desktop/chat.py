@@ -1,0 +1,504 @@
+"""Conversation UI. Model turns live only in this window and never enter Life history."""
+from dataclasses import dataclass, field
+
+from PySide6.QtCore import Qt, QTimer, Signal, QPoint
+from PySide6.QtGui import QColor, QPalette, QTextOption, QFontMetrics
+from PySide6.QtWidgets import (QWidget, QPlainTextEdit, QFrame, QMenu, QStackedWidget,
+                               QGraphicsDropShadowEffect, QApplication, QSizePolicy)
+from life import chat_command
+from .theme import label, layout, line, scroll, erase, button
+from .chat_style import HaloMark, tool, icon
+
+
+@dataclass
+class Turn:
+    q: str
+    mode: str
+    a: str = ""
+    error: bool = False
+
+
+@dataclass
+class Thread:
+    turns: list = field(default_factory=list)
+    draft: str = ""
+
+    def context(self):
+        return [dict(q=t.q,a=t.a) for t in self.turns
+                if t.mode in ("model","call") and t.a and not t.error][-3:]
+
+
+class Entry(QPlainTextEdit):
+    submitted=Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("entry")
+        self.setAccessibleName("给 Halo 发消息")
+        self.setPlaceholderText("给 Halo 发消息")
+        self.setTabChangesFocus(True)
+        self.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.document().setDocumentMargin(0)
+        self.composing=False
+        self.textChanged.connect(self.fit)
+        pal=self.palette()
+        pal.setColor(QPalette.PlaceholderText,QColor("#81818b"))
+        self.setPalette(pal)
+        self.fit()
+
+    def fit(self):
+        lines=max(1, min(self.document().lineCount(),5))
+        self.setFixedHeight(self.fontMetrics().lineSpacing()*lines+5)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if lines==5 else Qt.ScrollBarAlwaysOff)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self.fit()
+
+    def inputMethodEvent(self,event):
+        self.composing=bool(event.preeditString())
+        super().inputMethodEvent(event)
+
+    def keyPressEvent(self,event):
+        if event.key() in (Qt.Key_Return,Qt.Key_Enter) and not self.composing:
+            if event.modifiers() & Qt.ShiftModifier:
+                self.insertPlainText("\n")
+            elif not event.isAutoRepeat():
+                self.submitted.emit()
+            return
+        super().keyPressEvent(event)
+
+    def focusInEvent(self,event):
+        super().focusInEvent(event)
+        self.outline(True)
+
+    def focusOutEvent(self,event):
+        self.composing=False
+        super().focusOutEvent(event)
+        self.outline(False)
+
+    def outline(self,value):
+        frame=self.parentWidget()
+        if frame:
+            frame.setProperty("focus",value)
+            frame.style().unpolish(frame)
+            frame.style().polish(frame)
+
+
+class Message(QWidget):
+    def __init__(self, turn, owner):
+        super().__init__()
+        self.turn=turn
+        rows=layout(self,gap=0)
+        self.question=label(turn.q,"userMessage",wrap=True)
+        self.question.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.question.setAccessibleName("我")
+        q=line(None,self.question)
+        rows.addLayout(q)
+        rows.addSpacing(23)
+        self.reply=label(turn.a or "正在思考…","botMessage" if turn.a else "quiet",wrap=True)
+        self.reply.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.reply.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        self.reply.setAccessibleName("Halo")
+        self.reply.setMinimumHeight(24)
+        rows.addWidget(self.reply)
+        if turn.a:
+            operations=layout(h=True,gap=3)
+            if not turn.error:
+                self.copy=tool("copy","复制回复",self.copy_text,kind="mini",size=30,glyph=16,ink="#6a6a72")
+                operations.addWidget(self.copy)
+            if turn.mode=="model":
+                operations.addWidget(tool("retry","重新生成",lambda:owner.retry(turn),
+                                          kind="mini",size=30,glyph=17,ink="#6a6a72"))
+            if turn.mode=="task" and not turn.error and turn.a==owner.view.get("reply"):
+                operations.addWidget(tool("sound","朗读这条管家回复",lambda:owner.speak_reply(turn),
+                                          kind="mini",size=30,glyph=16,ink="#6a6a72"))
+            operations.addStretch()
+            rows.addSpacing(5)
+            rows.addLayout(operations)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        metrics=QFontMetrics(self.question.font())
+        limit=max(120, int(self.width()*.82))
+        longest=max((metrics.horizontalAdvance(s) for s in self.turn.q.splitlines()),default=0)
+        width=min(limit,longest+36)
+        self.question.setFixedWidth(width)
+        one_line="\n" not in self.turn.q and longest+36<=limit
+        self.question.setFixedHeight(metrics.height()+20 if one_line else max(42,self.question.heightForWidth(width)))
+
+    def copy_text(self):
+        QApplication.clipboard().setText(self.turn.a)
+        self.copy.setIcon(icon("check"))
+        QTimer.singleShot(1400,self.copy,lambda:self.copy.setIcon(icon("copy","#6a6a72")))
+
+
+class ChatPage(QWidget):
+    historyChanged=Signal()
+
+    def __init__(self,api):
+        super().__init__()
+        self.api=api
+        self.view={}
+        self.writer={}
+        self.thread=Thread()
+        self.threads=[]
+        self.dialog=None
+        self.pending=None
+        self.request_id=None
+        self.locked=True
+        self.temporary=False
+        self.accepted=False
+        self.waiting=False
+        self.serial=0
+        outer=layout(self,gap=0)
+        self.wrap=QWidget()
+        self.wrap.setMaximumWidth(750)
+        self.wrap.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
+        center=layout(h=True,gap=0)
+        center.addStretch(1)
+        center.addWidget(self.wrap,1000)
+        center.addStretch(1)
+        outer.addLayout(center,1)
+        column=self.column=layout(self.wrap,gap=0)
+        self.stack=QStackedWidget()
+        column.addWidget(self.stack,1)
+        self.empty=QWidget()
+        welcome=layout(self.empty,gap=0)
+        welcome.addStretch(10)
+        welcome.addWidget(HaloMark(59),0,Qt.AlignHCenter)
+        welcome.addSpacing(17)
+        self.heading=label("想聊点什么？","question")
+        welcome.addWidget(self.heading,0,Qt.AlignHCenter)
+        welcome.addSpacing(12)
+        self.stack.addWidget(self.empty)
+        self.feed=QWidget()
+        self.rows=layout(self.feed,gap=22)
+        self.rows.setContentsMargins(32,16,32,20)
+        self.history=scroll(self.feed)
+        self.history.setAccessibleName("当前对话")
+        self.history.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.stack.addWidget(self.history)
+        self.blocked=QWidget()
+        guard=layout(self.blocked,gap=14)
+        guard.addStretch()
+        self.hint=label("对话已暂停","title")
+        guard.addWidget(self.hint,0,Qt.AlignCenter)
+        guard.addWidget(button("查看权限与隐私",lambda:api.go("controls")),0,Qt.AlignCenter)
+        guard.addStretch()
+        self.stack.addWidget(self.blocked)
+
+        self.bottom=QWidget()
+        dock=layout(self.bottom,gap=9)
+        dock.setContentsMargins(22,14,22,29)
+        column.addWidget(self.bottom)
+        column.addStretch(1)
+        self.info=label("","quiet",wrap=True)
+        self.info.setAlignment(Qt.AlignCenter)
+        self.info.hide()
+        self.temporary_result=label("","botMessage",wrap=True)
+        self.temporary_result.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.temporary_result.hide()
+        dock.addWidget(self.temporary_result)
+        dock.addWidget(self.info)
+        self.frame=QFrame()
+        self.frame.setObjectName("composer")
+        box=layout(self.frame,gap=10)
+        box.setContentsMargins(14,14,12,11)
+        shadow=QGraphicsDropShadowEffect()
+        shadow.setBlurRadius(17)
+        shadow.setOffset(0,3)
+        shadow.setColor(QColor(20,20,36,21))
+        self.frame.setGraphicsEffect(shadow)
+        self.plus=tool("plus","对话工具",self.actions,size=34,glyph=21)
+        self.input=Entry()
+        self.input.submitted.connect(self.send)
+        self.input.textChanged.connect(self.controls)
+        self.speak=tool("mic","语音输入，需先确认",self.voice,size=36,glyph=22)
+        self.submit=tool("up","发送",self.submit_or_stop,size=36,glyph=22,kind="send",ink="white")
+        self.call=button("  语音通话",self.start_call,"call")
+        self.call.setIcon(icon("wave","#ffffff"))
+        self.call.setAccessibleName("语音通话")
+        self.call.setFixedHeight(36)
+        edit=layout(h=True,gap=0)
+        edit.setContentsMargins(7,2,6,0)
+        edit.addWidget(self.input,1)
+        box.addLayout(edit)
+        box.addLayout(line(self.plus,None,self.speak,self.call,self.submit,gap=6))
+        dock.addWidget(self.frame)
+        self.menu=QMenu(self)
+        self.submit_mode=None
+        self.controls()
+
+    def start_call(self):
+        if self.dialog or self.locked or self.pending:
+            return
+        from .voice_call import VoiceCall
+        self.dialog=VoiceCall(self.api,self)
+        if not self.api.demo:
+            self.dialog.context=self.thread.context()
+        self.dialog.exchanged.connect(self.call_result)
+        self.dialog.finished.connect(self.close_voice)
+        self.dialog.open()
+
+    def call_result(self,question,answer):
+        if not self.locked:
+            self.append(Turn(question,"demo" if self.api.demo else "call",answer))
+
+    def actions(self):
+        menu=self.menu
+        menu.clear()
+        menu.addAction(icon("tasks"),"今天有什么安排？",lambda:self.send("今天有什么安排？"))
+        menu.addAction(icon("clock"),"管理待办",lambda:self.api.go("today"))
+        menu.addAction(icon("sound"),"声音与手机",lambda:self.api.go("listen"))
+        menu.addSeparator()
+        a=menu.addAction("临时查询")
+        a.setCheckable(True)
+        a.setChecked(self.temporary)
+        a.triggered.connect(self.set_temporary)
+        at=self.plus.mapToGlobal(QPoint(0,-menu.sizeHint().height()-8))
+        menu.popup(at)
+
+    def set_temporary(self,value):
+        if self.pending or self.locked:
+            return
+        self.temporary=value
+        self.forget_temporary()
+        self.controls()
+        self.input.setFocus()
+
+    def controls(self):
+        text=self.input.toPlainText().strip()
+        limit=240 if chat_command(text) else 160
+        invalid=len(text)>limit
+        generating=bool(self.writer.get("busy") or (self.pending and self.pending.mode=="model"))
+        current=(generating, bool(text and not invalid))
+        if current!=self.submit_mode:
+            self.submit_mode=current
+            self.submit.setIcon(icon("stop" if generating else "up","#ffffff"))
+            name="停止生成" if generating else "发送"
+            self.submit.setAccessibleName(name)
+            self.submit.setToolTip(name)
+        self.call.setVisible(not text and not generating)
+        self.call.setEnabled(not self.locked and not self.pending and not self.temporary)
+        self.submit.setVisible(bool(text or generating))
+        self.submit.setEnabled(not self.locked and (generating or bool(text and not invalid and not self.pending)))
+        self.speak.setEnabled(not (self.pending or self.locked or self.temporary or generating))
+        self.plus.setEnabled(not (self.pending or self.locked or generating))
+        hint=""
+        if invalid:
+            hint=f"这条消息有 {len(text)} 个字，请缩短到 {limit} 字以内。"
+        elif self.temporary:
+            hint="临时查询已开启 · 仅本次，不修改待办，不加入对话记录"
+        elif not self.writer.get("available") and not self.locked:
+            hint="本地模型未就绪，仍可查询待办或添加任务。"
+        self.info.setText(hint)
+        self.info.setVisible(bool(hint))
+
+    def voice(self):
+        if self.dialog or self.locked or self.pending:
+            return
+        from .voice_input import VoiceInput
+        self.dialog=VoiceInput(self.api,self)
+        self.dialog.confirmed.connect(self.voice_result)
+        self.dialog.finished.connect(self.close_voice)
+        self.dialog.open()
+
+    def voice_result(self,question,answer):
+        if self.locked or not answer:
+            return
+        self.append(Turn(question,"task",answer))
+
+    def close_voice(self):
+        if self.dialog is not None and self.sender() is self.dialog:
+            old,self.dialog=self.dialog,None
+            old.deleteLater()
+
+    def speak_reply(self,t):
+        if self.view.get("reply")==t.a and self.view.get("messages",[])[-1:]:
+            if self.view["messages"][-1]["q"]==t.q:
+                self.api.act("speech","reply",{"revision":self.view["revision"]})
+                return
+        self.api.notice("最近一条管家回复已改变，请先核对。")
+
+    def append(self,turn):
+        if not any(t is self.thread for t in self.threads) and turn.mode!="private":
+            self.threads.insert(0,self.thread)
+        self.thread.turns.append(turn)
+        self.historyChanged.emit()
+        self.render()
+
+    def begin(self,thread=None):
+        if self.pending or self.locked:
+            self.api.notice("请先结束本次回答或解除隐私保护。")
+            return
+        if self.temporary and self.input.toPlainText().strip():
+            self.api.notice("请先提交临时查询，或在加号菜单中关闭临时查询。")
+            return
+        self.forget_temporary()
+        self.thread.draft=self.input.toPlainText()
+        if (not self.thread.turns and self.thread.draft.strip() and not self.temporary
+                and not any(t is self.thread for t in self.threads)):
+            self.threads.insert(0,self.thread)
+        self.temporary=False
+        self.thread=thread if thread is not None else Thread()
+        self.input.setPlainText(self.thread.draft)
+        self.controls()
+        self.historyChanged.emit()
+        self.render()
+        self.input.setFocus()
+
+    def render(self):
+        erase(self.rows)
+        self.column.setStretch(2,0 if self.locked or self.thread.turns else 1)
+        if self.locked:
+            self.stack.setCurrentWidget(self.blocked)
+            return
+        if not self.thread.turns:
+            self.stack.setCurrentWidget(self.empty)
+            return
+        self.stack.setCurrentWidget(self.history)
+        for t in self.thread.turns:
+            self.rows.addWidget(Message(t,self))
+        self.rows.addStretch()
+        QTimer.singleShot(0,self,self.tail)
+
+    def tail(self):
+        bar=self.history.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
+    def submit_or_stop(self):
+        if self.writer.get("busy"):
+            self.api.act("writer","cancel")
+        elif not self.pending:
+            self.send()
+
+    def retry(self,turn):
+        if self.pending or self.locked or self.writer.get("busy"):
+            return
+        if turn is not self.thread.turns[-1]:
+            self.input.setPlainText(turn.q)
+            self.input.setFocus()
+            return
+        self.send(turn.q,retry=turn)
+
+    def send(self,text=None,*,retry=None):
+        q=self.input.toPlainText().strip() if text is None else text
+        if not q or self.locked or self.pending or self.writer.get("busy"):
+            return
+        command=chat_command(q)
+        if len(q)>(240 if command else 160):
+            self.controls()
+            return
+        if not command and not self.writer.get("available"):
+            self.api.notice("本地模型尚未就绪。可先试试「今天有什么安排？」。")
+            return
+        self.forget_temporary()
+        if self.temporary:
+            # Render the response outside the transcript; neither context nor history is used.
+            mode="private"
+        else:
+            mode="task" if command else "model"
+        if retry:
+            self.thread.turns.pop()
+        context=self.thread.context()
+        turn=Turn(q,mode)
+        self.pending=turn
+        self.accepted=False
+        self.waiting=not command
+        self.serial+=1
+        token=self.serial
+        if mode!="private":
+            self.append(turn)
+        if text is None:
+            self.input.clear()
+        self.controls()
+        self.input.setFocus()
+
+        def received(result):
+            if self.serial!=token or self.pending is not turn or self.locked:
+                return
+            if result is None:
+                if not self.input.toPlainText() and text is None:
+                    self.input.setPlainText(q)
+                self.finish("未收到回执，请核对状态。",True)
+            elif command:
+                self.finish(result.get("reply") or "已处理。")
+            else:
+                self.request_id=self.writer.get("generation")
+                self.accepted=True
+                self.collect()
+
+        if command:
+            data=dict(text=q,private=mode=="private")
+            tasks=[t for t in self.view.get("tasks",[]) if t["active"]]
+            task=next((t for t in tasks if t["id"]==self.view.get("target")),next(iter(tasks),None))
+            if task:
+                data.update(target=task["id"],version=task["version"])
+            self.api.act("life","chat",data,received)
+        else:
+            data=dict(text=q)
+            if self.writer.get("supports_context") and mode!="private" and context:
+                data["context"]=context
+            self.api.act("writer","ask",data,received)
+
+    def collect(self):
+        if self.pending and self.waiting and self.accepted and not self.writer.get("busy"):
+            answer=self.writer.get("answer")
+            if self.writer.get("generation")!=self.request_id:
+                self.finish("本次生成已停止。",True)
+            else:
+                self.finish(answer or self.writer.get("error") or "生成已结束。",not answer)
+
+    def finish(self,text,error=False):
+        turn=self.pending
+        self.pending=None
+        self.accepted=self.waiting=False
+        turn.a=text
+        turn.error=error
+        if turn.mode=="private":
+            self.temporary=False
+            if self.isVisible():
+                self.temporary_result.setText(text)
+                self.temporary_result.show()
+        self.controls()
+        self.render()
+
+    def forget_temporary(self):
+        self.temporary_result.clear()
+        self.temporary_result.hide()
+
+    def hideEvent(self,event):
+        if hasattr(self,"temporary_result"):
+            self.forget_temporary()
+        super().hideEvent(event)
+
+    def refresh(self,state):
+        if self.dialog:
+            self.dialog.refresh(state)
+        flags=state.get("speech",{})
+        locked=not state or bool(flags.get("guest") or flags.get("privacy"))
+        changed=self.locked!=locked
+        self.locked=locked
+        if locked:
+            self.hint.setText("访客模式已隐藏对话" if flags.get("guest") else "隐私模式已暂停对话")
+            self.menu.hide()
+            self.forget_temporary()
+            self.serial+=1
+            self.pending=None
+            self.temporary=self.accepted=self.waiting=False
+            self.thread=Thread()
+            self.threads.clear()
+            self.input.clear()
+            self.view=self.writer={}
+            if changed:
+                self.historyChanged.emit()
+        else:
+            self.view=state.get("life",{})
+            self.writer=state.get("writer",{})
+            self.collect()
+        self.bottom.setVisible(not locked)
+        if changed or locked:
+            self.render()
+        self.controls()

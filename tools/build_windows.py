@@ -12,9 +12,9 @@ def build():
     label=datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid4().hex[:6]
     work=base/"build"/label
     work.mkdir(parents=True,exist_ok=False)
-    dest=base/"release"/"HaloWindows"
+    dest=base/"release"/"HaloDesktop"
     if dest.exists():
-        dest=dest.with_name("HaloWindows-"+label)
+        dest=dest.with_name("HaloDesktop-"+label)
     env=dict(os.environ,PYINSTALLER_CONFIG_DIR=str(work/"cache"),PYTHONDONTWRITEBYTECODE="1")
     cmd=[sys.executable,"-B","-m","PyInstaller","--windowed","--onedir","--name","Halo",
          "--specpath",str(work),"--workpath",str(work/"temp"),"--distpath",str(work/"dist"),

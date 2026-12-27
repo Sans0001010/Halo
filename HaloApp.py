@@ -47,7 +47,7 @@ def main():
     app.setApplicationName("Halo")
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
-    channel="halo-native-"+hashlib.sha256((os.getenv("LOCALAPPDATA","")+str(args.demo)).encode()).hexdigest()[:24]
+    channel="halo-conversation-"+hashlib.sha256((os.getenv("LOCALAPPDATA","")+str(args.demo)).encode()).hexdigest()[:24]
     other=QLocalSocket()
     other.connectToServer(channel)
     if other.waitForConnected(220):
@@ -70,7 +70,7 @@ def main():
     listener.newConnection.connect(raise_it)
     listener.listen(channel)
     area=app.primaryScreen().availableGeometry()
-    window.resize(min(1280,area.width()-36),min(850,area.height()-55))
+    window.resize(min(1120,area.width()-36),min(780,area.height()-55))
     window.show()
     proc=None
     if not args.attached:

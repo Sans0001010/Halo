@@ -200,7 +200,8 @@ class Host(Workspace):
                 result = self.morning.event(b["kind"], rid)
             else:
                 result = self.morning.replay()
-            self.sound.broadcast(result, b.get("speak", False) and not (self.privacy or self.guest or self.listen_ticket))
+            self.sound.broadcast(result, b.get("speak", False) and not (
+                self.privacy or self.guest or self.listen_ticket or self.transcribing))
         elif action == "issue":
             self.pair.issue()
         elif action == "approve":
@@ -266,7 +267,9 @@ class Request(BaseHTTPRequestHandler):
                     or self.headers.get_content_type() != "application/json"):
                 raise Denied("请从本机控制台或已配对网页发起。")
             length = int(self.headers.get("Content-Length", "0"))
-            require(0 < length <= 16384)
+            # A UTF-8 message and three escaped Q/A pairs may exceed the general body limit.
+            dialogue = srv.local and self.command == "POST" and self.path == "/v1/work/writer"
+            require(0 < length <= (65536 if dialogue else 16384))
             body = json.loads(self.rfile.read(length))
             require(type(body) is dict)
         auth = self.headers.get("Authorization", "")

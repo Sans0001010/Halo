@@ -32,6 +32,23 @@ def check(condition, msg="本机 Qwen3 模型文件不符合预期，请重新�
         raise ValueError(msg)
 
 
+def validate_context(context):
+    """Only complete Q/A pairs, oldest first. The caller cannot supply model roles."""
+    if context is None:
+        return []
+    check(type(context) is list and len(context) <= 3, "最多携带最近三轮问答。")
+    turns = []
+    for turn in context:
+        check(type(turn) is dict and set(turn) == {"q", "a"}, "每轮只能包含问题和回答。")
+        for key, limit in (("q", 160), ("a", 1600)):
+            value = turn[key]
+            check(type(value) is str and len(value) <= limit and value.strip()
+                  and not any(unicodedata.category(c) == "Cs" for c in value),
+                  "请核对最近问答，问题限 160 字，回答限 1600 字。")
+        turns.append({"q": turn["q"].strip(), "a": turn["a"].strip()})
+    return turns
+
+
 def _local(folder: Path, name: str, maximum: int):
     target = folder / name
     check(not target.is_symlink() and target.is_file() and 0 < target.stat().st_size <= maximum)
@@ -147,20 +164,60 @@ class Tokenizer:
         symbols = "".join(self.words[i] for i in ids)
         return bytes(self.inverse[c] for c in symbols).decode("utf-8", errors="ignore")
 
-    def prompt(self, text):
+    def _history(self, context, room):
+        # Reserve complete role markers before clipping any text. No special-token
+        # parsing is performed on the client-supplied questions or answers.
+        turns = validate_context(context)
+        if not turns:
+            return []
+        user = [self.start] + self.encode("user\n")
+        assistant = [self.start] + self.encode("assistant\n")
+        end = [self.end] + self.encode("\n")
+        framing = len(user) + len(assistant) + 2*len(end)
+        pairs = []
+        for turn in reversed(turns):
+            size = room - framing
+            if size < 2:
+                break
+            q, a = self.encode(turn["q"]), self.encode(turn["a"])
+            if len(q) + len(a) > size:
+                # Prefer complete recent exchanges. When even the latest pair is
+                # too large, keep as much of both sides as possible on UTF-8 boundaries.
+                if pairs:
+                    break
+                q_size = min(len(q), max(size//2, size-len(a)))
+                q = self._prefix(q, q_size)
+                a = self._prefix(a, size-len(q))
+                if not q or not a:
+                    break
+            pairs.append(user + q + end + assistant + a + end)
+            room -= len(pairs[-1])
+        return [token for pair in reversed(pairs) for token in pair]
+
+    def _prefix(self, ids, limit):
+        if len(ids) <= limit:
+            return ids
+        # BPE tokens may end mid-codepoint. Discard only the incomplete tail.
+        prefix = ids[:limit]
+        while prefix and sum(len(self.words[i]) for i in prefix) != len(self.decode(prefix).encode("utf-8")):
+            prefix.pop()
+        return prefix
+
+    def prompt(self, text, context=None):
         check(isinstance(text, str) and text.strip() and len(text) <= 2048,
               "请输入简短的问题。")
         check(not any(unicodedata.category(c) == "Cs" for c in text), "输入包含无效字符。")
-        ids = []
-        for role, content in (("system", _INSTRUCTION), ("user", text.strip() + " /no_think")):
-            ids += [self.start] + self.encode(role + "\n" + content) + [self.end] + self.encode("\n")
+        end = [self.end] + self.encode("\n")
+        system = [self.start] + self.encode("system\n" + _INSTRUCTION) + end
+        ids = [self.start] + self.encode("user\n" + text.strip() + " /no_think") + end
         ids += [self.start] + self.encode("assistant\n")
         # Match enable_thinking=False in Qwen3's template using an already closed empty thought.
         for marker, suffix in (("<think>", "\n\n"), ("</think>", "\n\n")):
             ids += ([self.special[marker]] if marker in self.special else self.encode(marker))
             ids += self.encode(suffix)
-        check(len(ids) <= MAX_INPUT, "输入连同提示超过 512 个词元，请缩短问题。")
-        return ids
+        room = MAX_INPUT - len(system) - len(ids)
+        check(room >= 0, "输入连同提示超过 512 个词元，请缩短问题。")
+        return system + self._history(context, room) + ids
 
 
 def _config(folder):
@@ -319,7 +376,7 @@ class Brain:
         x = self._norm(x[-1:],self.norm)
         return F.linear(x,self.head)[0].float()
 
-    def answer(self, text: str, cancelled: Callable[[],bool]) -> str:
+    def answer(self, text: str, cancelled: Callable[[],bool], context=None) -> str:
         if not _ENGINE.acquire(blocking=False):
             raise ValueError("本地助手正在回答，请稍后再试。")
         torch = self.torch
@@ -327,7 +384,7 @@ class Brain:
         try:
             if cancelled():
                 raise InterruptedError("已停止生成。")
-            ids = self.tokenizer.prompt(text)
+            ids = self.tokenizer.prompt(text, context=context)
             if previous > THREADS:
                 torch.set_num_threads(THREADS)
             with torch.inference_mode():

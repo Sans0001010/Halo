@@ -25,9 +25,26 @@ FIRST = {"第一件事", "第一件事是什么", "今天第一件事是什么",
 QUIET = {"今天算了", "今天别催", "今天别催我", "今晚别催我", "安静到明天", "今天别提醒我了", "今天不催"}
 DELAY = {"稍后", "晚点聊", "过会儿", "晚点", "稍后提醒", "十分钟后再叫我", "十分钟后开始"}
 FINISH = {"完成", "我做完了", "做完了", "完成了", "已经完成", "练完了"}
+FOCUS = {"开始专注", "结束专注"}
+GREETINGS = {"你好", "早安", "早上好", "嗨", "晚上好", "在吗", "Halo", "halo"}
 SUGGEST = re.compile(r"^(?:最近想|想试试|我在考虑|我最近想)(.+)$")
 NEW = re.compile(r"^(?:添加任务|新增任务|记个待办|帮我记下|添加待办|提醒我)[\s，,:：]*(.+)$")
 LATER = re.compile(r"^([1-9]\d{0,2})分钟后(?:再)?(?:叫我|提醒我|开始)$")
+
+
+def _normalized(msg):
+    return re.sub(r"[。？！.!?，, ]", "", msg)
+
+
+def chat_command(text) -> bool:
+    """Pure routing hint. The Life handler still validates authority and task versions."""
+    if not isinstance(text, str):
+        return False
+    msg = text.strip()
+    normalized = _normalized(msg)
+    return bool(normalized in STOP | FIRST | QUIET | FINISH | DELAY | FOCUS | GREETINGS
+                or FORBIDDEN.search(msg) or LATER.fullmatch(normalized)
+                or NEW.fullmatch(msg) or SUGGEST.fullmatch(msg) or msg.startswith("记一餐"))
 
 
 def need(test, message="请检查输入。"):
@@ -232,7 +249,7 @@ class Life:
         return row
 
     def _chat(self, d, now, msg, role, voice, target=None, version=None):
-        normalized = re.sub(r"[。？！.!?，, ]", "", msg)
+        normalized = _normalized(msg)
         if normalized in STOP:
             return {"reply": "已停止。", "stop": True}
         if FORBIDDEN.search(msg):
@@ -264,7 +281,7 @@ class Life:
             reply = "已加入待办。可以说「稍后」或「完成」。"
         elif suggestion := SUGGEST.fullmatch(msg):
             reply = "要把这件事加入计划吗？如果愿意，请用「添加任务」加上具体内容。"
-        elif normalized in ("开始专注", "结束专注"):
+        elif normalized in FOCUS:
             need(role == "desktop" and not voice, "专注状态请在电脑确认。")
             reply = self._record(d, now, "work", "", normalized, "")["detail"]
         elif msg.startswith("记一餐"):
@@ -273,7 +290,7 @@ class Life:
                 return {"reply": "识别到记餐意图。请先核对内容再保存。", "meal": msg[3:].strip()}
             self._record(d, now, "meal", clean(msg[3:]), "", "")
             return {"reply": "已记录这一餐，份量按估算处理。", "stop": False}
-        elif normalized in ("你好", "早安", "早上好", "嗨", "晚上好", "在吗", "Halo", "halo"):
+        elif normalized in GREETINGS:
             reply = "我在。想先聊一会儿，还是告诉我今天最重要的事？"
         else:
             reply = "我可以在本机管待办。试试「今天第一件事是什么」「稍后」或「今天别催」。"
@@ -379,7 +396,7 @@ class Life:
                 msg = clean(b.get("text"))
                 if b.get("private"):
                     need(action == "chat" and b["private"] is True)
-                    if re.sub(r"[。？！.!?，, ]", "", msg) in FIRST | STOP:
+                    if _normalized(msg) in FIRST | STOP:
                         return self._chat(d, now, msg, role, False)
                     return {"reply": "这次不保存内容，也不会改变待办或记忆。"}
                 result = self._chat(d, now, msg, role, action == "voice", b.get("target"), b.get("version"))
