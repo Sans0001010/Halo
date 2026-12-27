@@ -68,7 +68,11 @@ assert "-HaloSimulatorDemo" in client and "-HaloSimulatorDemo" in tests
 assert client.index("if let fixture") < client.index("URLSessionConfiguration.ephemeral")
 assert "XCUIScreen.main.screenshot()" in tests and ".keepAlways" in tests
 for name in re.findall(r'(?:press|checkLabel)\("([^"]+)"', tests):
-    assert 'accessibilityIdentifier("' + name.removesuffix("lesson") + '"' in app, name
+    template = re.sub(r"^(userMessage|answer)-0$", r"\1-\\(i)", name)
+    assert 'accessibilityIdentifier("' + template.removesuffix("lesson") + '"' in app, name
+assert 'capture("07-Chat")' in tests and 'capture("08-Empty")' in tests
+assert 'send(.chat(draft, shared.current, temporary))' in app
+assert 'preferredColorScheme(.light)' not in app
 print("Native SwiftUI, URLSession, simulator fixture and UI test source checks: OK")
 
 try:

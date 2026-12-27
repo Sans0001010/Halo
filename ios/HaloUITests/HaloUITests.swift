@@ -11,14 +11,25 @@ final class HaloUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
+        func waitUntil(_ test: () -> Bool) -> Bool {
+            let deadline = Date().addingTimeInterval(10)
+            repeat {
+                if test() { return true }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+            } while Date() < deadline
+            return false
+        }
+
         func checkLabel(_ id: String, _ text: String) {
             let field = app.staticTexts[id].firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 6), "Missing field \(id)")
-            XCTAssertEqual(field.label, text)
+            XCTAssertTrue(waitUntil { field.exists && field.label == text },
+                          "Unexpected value for \(id): \(field.label)")
         }
         func press(_ id: String) {
             let button = app.buttons[id].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 6), "Missing button \(id)")
+            XCTAssertTrue(waitUntil { button.isEnabled }, "Disabled \(id)")
             for _ in 0..<3 {
                 if button.isHittable { break }
                 app.swipeUp()
@@ -42,15 +53,18 @@ final class HaloUITests: XCTestCase {
         press("demoApprove")
         checkLabel("volumeValue", "3%")
         XCTAssertFalse(app.buttons["todayTab"].exists)
-        press("preview")
-        checkLabel("playbackStatus", "模拟播放中")
         press("volumeUp")
         checkLabel("volumeValue", "4%")
+        press("preview")
+        checkLabel("playbackStatus", "模拟播放中")
         press("stop")
         checkLabel("playbackStatus", "已停止")
         press("saveProfile")
         checkLabel("saveStatus", "已保存")
         capture("03-Saved")
+        XCTAssertFalse(app.buttons["sendChat"].exists)
+        press("more")
+        XCTAssertFalse(app.buttons["todayTab"].exists)
         press("demoRevoke")
         XCTAssertTrue(app.buttons["pairConnect"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["preview"].exists)
@@ -60,8 +74,19 @@ final class HaloUITests: XCTestCase {
         let extra = app.switches["demoCompanion"].firstMatch
         XCTAssertTrue(extra.waitForExistence(timeout: 6))
         extra.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.50)).tap()
+        XCTAssertTrue(waitUntil { (extra.value as? String) == "1" })
         press("demoApprove")
-        checkLabel("volumeValue", "4%")
+        checkLabel("emptyChat", "想聊点什么？")
+        capture("08-Empty")
+        press("tools")
+        press("firstTask")
+        // The shortcut only populates the composer. Sending requires a separate tap.
+        XCTAssertFalse(app.staticTexts["answer-0"].exists)
+        press("sendChat")
+        checkLabel("userMessage-0", "今天第一件事是什么")
+        checkLabel("answer-0", "练十五分钟口语")
+        capture("07-Chat")
+        press("more")
         press("todayTab")
         checkLabel("taskState-lesson", "待开始")
         press("taskLater-lesson")
@@ -70,11 +95,16 @@ final class HaloUITests: XCTestCase {
         press("taskDone-lesson")
         checkLabel("taskState-lesson", "已完成")
         capture("05-Done")
+        press("back")
         press("soundTab")
+        checkLabel("volumeValue", "4%")
+        press("back")
         press("demoRevoke")
         XCTAssertTrue(app.buttons["pairConnect"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["todayTab"].exists)
         XCTAssertFalse(app.staticTexts["taskState-lesson"].exists)
+        XCTAssertFalse(app.buttons["sendChat"].exists)
+        XCTAssertFalse(app.staticTexts["answer-0"].exists)
         checkLabel("entryNotice", "已撤销模拟权限，私人内容已隐藏。")
         capture("06-Revoked")
         #else
