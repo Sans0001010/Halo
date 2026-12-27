@@ -3,6 +3,7 @@ import re
 import secrets
 import time
 from life import Life
+from gpt_host import GPTService
 from inference import LocalWriter
 from platform_halo import Platform
 from senses import Senses
@@ -29,6 +30,8 @@ class Workspace:
         self.platform = Platform(folder)
         self.recognizer = LocalInput()
         self.writer = LocalWriter()
+        self.cloud = GPTService(self, folder)
+        self.desktop_seen = time.monotonic()
         self.listen_ticket = None
         self.transcribing = False
         self.answer_run = None
@@ -59,6 +62,11 @@ class Workspace:
         now = time.monotonic()
         if self.listen_ticket and self.listen_ticket[2] < now:
             self.listen_ticket = None
+        # Stop streamed audio if the desktop disconnects without sending hangup.
+        job = self.cloud.job
+        if now - self.desktop_seen > 3.5 and (job["busy"] or
+                (job["play_id"] and job["play_id"] == self.sound.run_id and self.sound.cancel)):
+            self.stop(cancel_writer=False)
         if now - self.last_tick >= 1:
             self.last_tick = now
             self.life.tick()
@@ -67,7 +75,9 @@ class Workspace:
         if role == 'phone' and not self.pair.companion:
             return
         if role == 'desktop':
-            view.update(writer={} if self.guest or self.privacy else self.writer.view(),
+            self.desktop_seen = time.monotonic()
+            view.update(gpt={} if self.guest or self.privacy else self.cloud.view(),
+                        writer={} if self.guest or self.privacy else self.writer.view(),
                         senses=self.senses.view('desktop'),
                         platform={} if self.guest else self.platform.view('desktop'))
         actual = 'desktop' if role == 'desktop' else 'companion'
@@ -80,7 +90,7 @@ class Workspace:
     def check_audio_policy(self, action):
         if (self.guest or self.privacy) and action in {'preview','issue','approve','reply','answer','arm','save','preset','select','default'}:
             raise Denied("隐私或访客模式已阻止外放和配对。")
-        if (self.listen_ticket or self.transcribing) and action in {'preview','reply','answer'}:
+        if (self.listen_ticket or self.transcribing or self.cloud.job['busy']) and action in {'preview','reply','answer'}:
             raise Denied("前台语音正在进行，已暂停外放。")
 
     def authorized(self, role, action):
@@ -95,7 +105,7 @@ class Workspace:
         actual = self.authorized(role, name)
         action, params = body["action"], body["data"]
         require(type(action) is str and len(action) <= 42 and type(params) is dict)
-        if name in ('platform', 'senses', 'writer') and actual != 'desktop':
+        if name in ('platform', 'senses', 'writer', 'gpt') and actual != 'desktop':
             raise Denied('仅限电脑。')
         if name == 'senses':
             result = self.senses.act(action, params, actual)
@@ -104,6 +114,8 @@ class Workspace:
             return result
         if self.guest:
             raise Denied('访客模式已隐藏私人信息。')
+        if name == 'gpt':
+            return self.cloud.act(action, params)
         if name == 'writer':
             if self.privacy:
                 raise Denied('隐私模式已暂停问答。')
@@ -132,6 +144,8 @@ class Workspace:
             return self.platform.act(action, params, actual)
         if name == 'speech':
             self.authorized(role, action)
+            if action == 'arm' and params and actual == 'desktop':
+                return self.cloud.arm(params, token)
             if action == 'arm' and not params:
                 require(self.recognizer.available and not self.demo, "离线识别未启用。")
                 require(not self.transcribing, "本机正在识别，请稍后再试。")
@@ -160,7 +174,7 @@ class Workspace:
         """An explicit single-use recording grant. No logging, storage or automatic execution."""
         with self.lock:
             grant = self.listen_ticket
-            if (not self.tick() or not grant or grant is not self.listen_ticket or
+            if (not self.tick() or not grant or len(grant) != 3 or grant is not self.listen_ticket or
                     not equals(grant[0],token) or not equals(grant[1],ticket) or
                     self.privacy or self.guest or self.demo or grant[2] <= time.monotonic()):
                 raise Denied("本次前台授权已失效。")

@@ -1,0 +1,233 @@
+"""Desktop-only GPT operations. Admission and state changes run under Host.lock."""
+import base64
+from importlib.util import find_spec
+import secrets
+import threading
+import time
+
+from audio_adapter import LivePCM
+from gpt_budget import Budget
+import gpt_realtime
+import gpt_text
+from pairing import Denied, equals
+from playback import require
+from storage import protect
+
+
+def _empty():
+    return dict(id="", text="", busy=False, error="", play_id="")
+
+
+class GPTService:
+    def __init__(self, host, folder):
+        self.host = host
+        self.budget = Budget(folder, demo=host.demo)
+        self.chat, self.job = _empty(), _empty()
+        self.running = None
+        self.has_ws = find_spec("websocket") is not None
+        self.failed = False
+
+    def view(self):
+        state = self.budget.view()
+        available = min(state["balance"] or 0, state["remaining"] or 0)
+        if self.failed:
+            state.update(ready=False, reason="本机费用记录无法核实，请检查主机和余额。")
+        elif state["ready"] and state["expires_in"] < 45:
+            state.update(ready=False, reason="本次余额确认即将到期，请重新核对。")
+        elif state["ready"] and available < gpt_text.RESERVE_MICROS:
+            state.update(ready=False, reason="已核实余额或本月预算不足一次预留。")
+        state.update(busy=self.running is not None, chat=self.chat.copy(), job=self.job.copy(),
+                     text_ready=state["ready"], voice_ready=state["ready"] and self.has_ws
+                     and available >= gpt_realtime.RESERVE_MICROS)
+        if state["ready"] and not state["voice_ready"]:
+            state["reason"] = ("语音每轮需预留 $0.05，余额或预算不足。" if self.has_ws
+                               else "主机缺少 websocket-client，语音不可用。")
+        return state
+
+    def stop(self, *, clear=False):
+        if self.running and not self.running[1].is_set():
+            work, cancel, client = self.running
+            cancel.set()
+            work.update(text="", error="已停止，待核实本轮费用。")
+            threading.Thread(target=client.close, daemon=True).start()
+        if clear:
+            self.chat, self.job = _empty(), _empty()
+
+    def act(self, action, params):
+        h = self.host
+        if h.demo or h.guest or h.privacy:
+            raise Denied("当前模式不允许使用 GPT。")
+        if action == "cancel" and not params:
+            self.stop()
+            if self.job["play_id"] == h.sound.run_id:
+                h.sound.stop()
+            return {}
+        require(not self.running and not h.listen_ticket and not h.transcribing,
+                "请先结束当前语音或问答。")
+        if action == "close" and not params:
+            self.budget.close()
+            self.stop(clear=True)
+        elif action == "save_key" and set(params) == {"sealed"}:
+            sealed = params["sealed"]
+            require(type(sealed) is str and 1 <= len(sealed) <= 8192)
+            try:
+                key = protect(base64.b64decode(sealed, validate=True), read=True).decode("ascii")
+            except (ValueError, OSError):
+                raise ValueError("无法读取该密钥，请在本机重新输入。") from None
+            self.budget.save_key(key)
+            self.stop(clear=True)
+        elif action == "confirm" and set(params) == {"balance", "confirmed"}:
+            self.budget.confirm(params["balance"], confirmed=params["confirmed"])
+            self.failed = False
+        elif action == "ask" and set(params) in ({"text"}, {"text", "context"}):
+            body = gpt_text.payload(params["text"], params.get("context", []))
+            return self._start(body)
+        else:
+            raise Denied("GPT 操作未开放。")
+        return {}
+
+    def arm(self, params, token):
+        h = self.host
+        if h.demo or h.guest or h.privacy or not equals(h.desktop, token):
+            raise Denied("仅限本机前台通话。")
+        require(set(params) == {"realtime", "captions", "previous"} and params["realtime"] is True
+                and type(params["captions"]) is bool and type(params["previous"]) is str)
+        require(not (self.running or h.transcribing or h.listen_ticket or h.sound.cancel),
+                "请先结束上一次播放或语音。")
+        state = self.view()
+        require(state["voice_ready"], state["reason"])
+        context = []
+        if (params["previous"] and self.job["id"] == params["previous"]
+                and not self.job["error"] and self.job["text"]):
+            context = [self.job["text"]]
+        route = None if params["captions"] else self._output()
+        h.stop(cancel_writer=False)
+        ticket = secrets.token_urlsafe(24)
+        h.listen_ticket = token, ticket, time.monotonic()+20, (route, context)
+        return {"ticket": ticket}
+
+    def _output(self):
+        sound = self.host.sound
+        p = sound.current
+        require(sound.profiles.get(sound.profile) == p and p["volume"] > 0,
+                "请先试听并保存当前音箱，或选择只看字幕。")
+        sound.check(p)
+        return sound.profile, p.copy()
+
+    def submit(self, token, ticket, epoch, pcm):
+        h = self.host
+        with h.lock:
+            grant = h.listen_ticket
+            if (not h.tick() or not grant or grant is not h.listen_ticket or len(grant) != 4
+                    or not equals(h.epoch, epoch) or not equals(h.desktop, token)
+                    or not equals(grant[0], token) or not equals(grant[1], ticket)
+                    or h.privacy or h.guest or h.demo or time.monotonic() >= grant[2]):
+                raise Denied("语音授权无效，请重新开始通话。")
+            h.listen_ticket = None
+            require(type(pcm) is bytes and 6400 <= len(pcm) <= 256000 and not len(pcm) % 2)
+            route, context = grant[3]
+            if route:
+                require(self._output() == route and not h.sound.cancel, "音箱状态已变化。")
+            result = self._start(pcm, voice=True, route=route, context=context)
+            return dict(h.snapshot("desktop"), result=result)
+
+    def _start(self, payload, *, voice=False, route=None, context=None):
+        state = self.view()
+        require(not self.running and state["voice_ready" if voice else "text_ready"], state["reason"])
+        cancel = threading.Event()
+        client = (gpt_realtime.RealtimeTurn if voice else gpt_text.TextTurn)(cancel)
+        maximum = (gpt_realtime if voice else gpt_text).RESERVE_MICROS
+        ticket = self.budget.reserve(maximum, "voice" if voice else "text")
+        work = dict(_empty(), id=secrets.token_hex(16), busy=True)
+        if voice:
+            self.job = work
+        else:
+            self.chat = work
+        self.running = work, cancel, client
+        args = (self.running, ticket, payload, voice, route, context, self.host.epoch)
+        try:
+            threading.Thread(target=self._execute, args=args, daemon=True, name="HaloGPT").start()
+        except RuntimeError:
+            self.running = None
+            work.update(busy=False, error="未启动请求。")
+            self.budget.settle(ticket, 0)
+            raise ValueError("无法启动请求。") from None
+        return {"id": work["id"]}
+
+    def _execute(self, running, ticket, payload, voice, route, context, epoch):
+        h, sound = self.host, self.host.sound
+        work, cancel, client = running
+        stream = LivePCM() if route else None
+        deadline = time.monotonic() + 39
+
+        def guard():
+            if (cancel.is_set() or self.running is not running or h.closing.is_set()
+                    or h.guest or h.privacy or (voice and h.epoch != epoch)
+                    or time.monotonic() >= deadline):
+                raise InterruptedError()
+
+        def on_text(delta):
+            with h.lock:
+                guard()
+                work["text"] += delta
+
+        def on_audio(chunk):
+            with h.lock:
+                guard()
+                if stream is None:
+                    return
+                stream.feed(chunk)
+                if not work["play_id"]:
+                    if not h.active() or self._output() != route:
+                        raise InterruptedError()
+                    sound.play(0, "desktop", reply=stream)
+                    work["play_id"] = sound.run_id
+                elif work["play_id"] != sound.run_id or not sound.cancel:
+                    raise InterruptedError()
+
+        def timeout():
+            cancel.set()
+            client.close()
+
+        watchdog = threading.Timer(39, timeout)
+        watchdog.daemon = True
+        amount, answer, detail = None, "", ""
+        try:
+            watchdog.start()
+            with h.lock:
+                guard()
+                if not h.active():
+                    raise InterruptedError()
+            if voice:
+                result = client.run(ticket.key, payload, on_audio, context=context, on_text=on_text)
+            else:
+                result = client.run(ticket.key, payload, on_text)
+            amount, answer = result["cost_micros"], result["text"]
+        except gpt_text.TextError as exc:
+            code = exc.args[0] if exc.args else None
+            detail = {401:"OpenAI 未接受项目密钥。", 403:"请核对组织与项目权限。",
+                      404:"该项目可能无权使用此模型。", 429:"请检查组织余额或速率限制。"}.get(code, "")
+        except Exception:
+            # Includes missing/invalid receipts, HTTP failures and local interruption.
+            # The entire ceiling stays reserved, and fresh confirmation is required.
+            pass
+        finally:
+            watchdog.cancel()
+            if stream is not None:
+                stream.finish()
+            with h.lock:
+                try:
+                    self.budget.settle(ticket, amount)
+                except ValueError:
+                    self.failed = True
+                error = ""
+                if self.failed or amount is None:
+                    error = (detail or "请检查密钥、网络和官方余额。") + "费用未核实，已保留本轮预留额并暂停。"
+                elif cancel.is_set():
+                    error = "本次请求已停止。"
+                elif not answer:
+                    error = "本次未返回可显示的回答。"
+                if error and work["play_id"] and work["play_id"] == sound.run_id:
+                    sound.stop()
+                work.update(busy=False, text="" if error else answer, error=error)
+                self.running = None

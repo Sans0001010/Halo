@@ -5,7 +5,7 @@ from pathlib import Path
 
 def open_window(demo=False):
     base=Path(__file__).resolve().parents[1]
-    binary=base/"release"/"HaloDesktop"/"Halo.exe"
+    binary=base/"release"/"HaloGPT"/"Halo.exe"
     command=([str(binary)] if binary.is_file() else
              [str(Path(sys.executable).with_name("pythonw.exe")),"-B","-X","utf8",str(base/"HaloApp.py")])
     command.append("--attached")

@@ -1,6 +1,7 @@
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import QMenu,QLineEdit,QSizePolicy
 from .chat import ChatPage
+from .gpt_settings import GPTPage
 from .chat_style import tool,icon,HaloMark
 from PySide6.QtCore import Qt,QSize,QTimer
 from PySide6.QtGui import QIcon
@@ -28,9 +29,9 @@ class GuardPage(QWidget):
         self.cut=button("撤销配对并停止",lambda:api.send("pair/revoke"),"danger")
         p.addLayout(line(button("音箱和手机",lambda:api.go("listen")),button("查看设备范围",lambda:api.go("home")),self.cut,None))
         p=card(outer,"数据与操作")
-        for t in ("语音需逐次确认，前台最多 8 秒，转写需核对。无后台录音或家庭视频输入。",
+        for t in ("通话需确认，每轮最多 8 秒。启用 GPT 后，发言和云端问答会传给 OpenAI。无后台录音或家庭视频输入。",
                   "待办与管家指令保存在当前 Windows 账户。模型问答只在本窗口内保留，最多参考当前对话最近三轮，关窗或进入隐私模式后清除。",
-                  "摄像头、健康、日历和付费服务未连接。插件演练只使用虚构目标，自动发布关闭。"):
+                  "摄像头、健康和日历未连接。GPT 余额未核对时暂停付费调用。插件演练只使用虚构目标，自动发布关闭。"):
             p.addWidget(label(t,"muted",wrap=True))
         outer.addStretch()
 
@@ -52,6 +53,7 @@ class GuardPage(QWidget):
 
 PAGES={
  "chat":("对话",ChatPage,"chat"),
+ "gpt":("GPT 与语音",GPTPage,"M3 5h18v12H9l-5 4v-4H3zM7 11h2M12 9v4M16 10v2"),
  "today":("待办", TodayPage, "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 7v5l3 2"),
  "life":("生活与成长",LifePage,"M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z"),
  "memory":("私人时间线",MemoryPage,"M7 4h13v16H7zM3 7h5M3 12h5M3 17h5M11 8h5M11 12h3"),
@@ -130,7 +132,7 @@ class MainWindow(QMainWindow):
         self.tools=item("设置与工具","settings",self.options)
         nav.addWidget(self.tools)
         self.menu=QMenu(self)
-        for key in ("listen","controls","life","memory","home","demo","scenes","platform"):
+        for key in ("gpt","listen","controls","life","memory","home","demo","scenes","platform"):
             if key in ("life","demo"):
                 self.menu.addSeparator()
             title,_,path=PAGES[key]
@@ -358,7 +360,7 @@ class MainWindow(QMainWindow):
             self.stop.hide()
             return
         busy=data["audio"]["playback"]["state"] in BUSY
-        writing=data.get("writer",{}).get("busy")
+        writing=data.get("writer",{}).get("busy") or data.get("gpt",{}).get("busy")
         self.stop.setVisible(bool(busy or (writing and self.active!="chat") or flags.get("active")))
         self.stop.setText("全部停止" if writing else "停止播放")
         if not self.online_state:

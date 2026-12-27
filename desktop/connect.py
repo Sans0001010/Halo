@@ -89,6 +89,12 @@ class Bridge(QObject):
             return
         self._request("speech/pcm",pcm,"POST",done,ticket)
 
+    def realtime(self,pcm,ticket,done):
+        if self.closed or self.writing or not self.token or not self.state:
+            done(None)
+            return
+        self._request("speech/realtime",pcm,"POST",done,ticket)
+
     def _request(self,path,body,method,done,ticket=None):
         self.sequence+=1
         serial=self.sequence
@@ -129,12 +135,14 @@ class Bridge(QObject):
             try: data=json.loads(raw)
             except (ValueError,RecursionError): data={}
             if not isinstance(data,dict): data={}
-            if code==200 and ticket and data.get("text"):
+            if code==200 and path=="speech/pcm" and data.get("text"):
                 done(data)
                 return
             if code==200 and data.get("role")=="desktop" and "audio" in data and data.get("demo")==self.demo:
                 result=data.pop("result",{})
                 self.state=data
+                interval=180 if data.get("gpt",{}).get("busy") else 950
+                if self.poller.interval()!=interval: self.poller.setInterval(interval)
                 self.updated.emit(data)
                 if done: done(result)
                 return

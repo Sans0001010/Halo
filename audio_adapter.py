@@ -13,7 +13,7 @@ import time
 import wave
 from array import array
 from collections.abc import Callable
-from threading import Event
+from threading import Event, Lock
 
 if sys.platform == "win32":
     from native import wasapi as api
@@ -54,6 +54,35 @@ def _decode(wav):
     return rate, array("h", data)
 
 
+class LivePCM:
+    """Append-only 24 kHz mono PCM. The renderer may drain before the next delta."""
+    def __init__(self):
+        self.buffer = array("h")
+        self.lock = Lock()
+        self.finished = False
+
+    def feed(self, chunk):
+        with self.lock:
+            if self.finished or len(chunk) % 2 or 2*len(self.buffer) + len(chunk) > 48000 * 15:
+                raise ValueError("语音片段无效。")
+            self.buffer.frombytes(chunk)
+
+    def finish(self):
+        with self.lock:
+            self.finished = True
+
+    def __bool__(self):
+        return True
+
+    def __len__(self):
+        with self.lock:
+            return len(self.buffer)
+
+    def __getitem__(self, index):
+        with self.lock:
+            return self.buffer[index]
+
+
 def _scaled(samples, percent):
     if type(percent) is not int or not 0 <= percent <= 100:
         raise ValueError("gain_out_of_range")
@@ -82,13 +111,14 @@ def _render(enum, device, volume, key, reference, output, rate, samples, gain, s
     # Keep at most ~30 ms of audio queued, even when the driver grants more.
     target = min(output.capacity, rate * 30 // 1000)
     position = 0
-    deadline = time.monotonic() + len(samples) / rate + 2
+    live = isinstance(samples, LivePCM)
+    deadline = time.monotonic() + (56 if live else len(samples) / rate + 2)
     while not stop.is_set():
         _check_output(enum, device, volume, key, reference, output.session)
         if time.monotonic() > deadline:
             return "timeout"
         buffered = output.padding()
-        if position == len(samples) and not buffered:
+        if (not live or samples.finished) and position == len(samples) and not buffered:
             return "stopped" if stop.is_set() else "completed"
         count = min(target - buffered, len(samples) - position)
         if count > 0:
@@ -128,7 +158,7 @@ class WindowsAudio:
         if type(reference) is not int or not 0 < reference <= 100:
             return "volume_changed"
         try:
-            rate, samples = _decode(wav)
+            rate, samples = (24000, wav) if isinstance(wav, LivePCM) else _decode(wav)
         except (wave.Error, EOFError, TypeError, ValueError):
             return "invalid_audio"
         try:

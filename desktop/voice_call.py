@@ -1,4 +1,4 @@
-"""Foreground half-duplex voice conversation. No Life, command or external routes."""
+"""Foreground, half-duplex voice. Only the host can send an authorized GPT turn."""
 from array import array
 from math import sqrt
 import re
@@ -20,6 +20,10 @@ _ACTIVE = frozenset(('queued', 'starting', 'playing'))
 _LIMIT = 300
 
 
+def _caption(text):
+    return text if len(text) <= 128 else text[:126] + '…'
+
+
 class _Utterance:
     """20 ms frames, short onset debounce, then 760 ms of quiet to finish."""
     def __init__(self, fmt):
@@ -29,7 +33,7 @@ class _Utterance:
         self.limit = rate * frame * 8
         self.raw = bytearray()
         self.processed = 0
-        self.loud = self.quiet = 0
+        self.loud = self.quiet = self.voiced = 0
         self.start = None
 
     def feed(self, data):
@@ -40,6 +44,8 @@ class _Utterance:
             values = array('h', _pcm16(bytes(block), *self.format))
             mean = sum(values)/len(values)
             rms = sqrt(sum((v - mean)**2 for v in values)/len(values))
+            if rms > 330:
+                self.voiced += 1
             if self.start is None:
                 self.loud = self.loud + 1 if rms > 330 else 0
                 if self.loud >= 3:
@@ -70,6 +76,8 @@ class VoiceCall(QDialog):
         self.source = self.stream = self.clip = self.ticket = None
         self.context = []
         self.demo = False
+        self.gpt = False
+        self.job_id = self.previous = ''
         self.captions_only = False
         self.epoch = self.output = self.generation = self.play_id = None
         self.question = ''
@@ -133,6 +141,21 @@ class VoiceCall(QDialog):
                 and not flags.get('privacy') and not flags.get('guest'))
 
     @staticmethod
+    def _uses_gpt(state):
+        return not state.get('demo') and (state.get('gpt') or {}).get('enabled') is True
+
+    def _occupied(self, state):
+        work = state['gpt'].get('job', {}) if self.gpt else state.get('writer', {})
+        return state['speech'].get('active') or work.get('busy')
+
+    @staticmethod
+    def _gpt_issue(state):
+        gpt = state.get('gpt', {})
+        if gpt.get('ready') is True and gpt.get('voice_ready') is True:
+            return ''
+        return gpt.get('reason') or '请先核对 GPT 语音权限和 API 可用余额。'
+
+    @staticmethod
     def _output_key(state):
         audio = state.get('audio', {})
         if not (audio.get('ready') and audio.get('saved') and audio.get('volume', 0) > 0
@@ -146,15 +169,20 @@ class VoiceCall(QDialog):
             return
         state = self.api.state
         self.demo = bool(state.get('demo'))
+        self.gpt = self._uses_gpt(state)
+        self.job_id = self.previous = ''
+        if self.demo or self.gpt:
+            self.context = []
         self.captions_only = False
         self.captions.hide()
         self.epoch = state.get('epoch')
         self.output = self._output_key(state)
         self.turn = 0
         self.hang.setText('关闭')
-        self.action.show()
         self.action.setEnabled(True)
         self.timer_label.setText('Halo　·　无声演示' if self.demo else 'Halo　·　本机语音')
+        if self.gpt:
+            self.timer_label.setText('GPT 语音　·　OpenAI Realtime')
         self.status.setText('暂时不能通话')
         self.note.clear()
         flags, writer = state.get('speech', {}), state.get('writer', {})
@@ -162,15 +190,21 @@ class VoiceCall(QDialog):
         self.action.hide()
         if not self._allowed(state):
             self.subtitle.setText('请确认电脑已解锁，主机在线，并退出访客与隐私模式。')
-        elif writer.get('busy') or flags.get('active'):
+        elif self.gpt and (issue := self._gpt_issue(state)):
+            self.phase = 'gpt_setup'
+            self.status.setText('GPT 语音暂不可用')
+            self.subtitle.setText(issue)
+            self.note.setText('未启动麦克风。可在设置中核对余额或切回本机。')
+            self.action.setText('去 GPT 设置')
+            self.action.show()
+        elif self._occupied(state):
             self.subtitle.setText('请先结束当前问答或语音输入，再发起通话。')
-        elif not writer.get('available'):
+        elif not self.gpt and not writer.get('available'):
             self.subtitle.setText('本地问答模型不可用。请核对模型文件后再试。')
         elif self.demo:
-            self.context.clear()
             self.action.show()
             self._start()
-        elif not flags.get('call_supported'):
+        elif not self.gpt and not flags.get('call_supported'):
             self.subtitle.setText('当前主机还不支持语音通话。请更新并重新启动 Halo 主机。')
         elif not self.output:
             self.phase = 'setup'
@@ -178,11 +212,12 @@ class VoiceCall(QDialog):
             self.subtitle.setText(reason + '请在「声音与手机」核对电脑音箱，试听并保存当前音量档，再回来通话。')
             self.action.setText('去确认音箱')
             self.action.show()
-            if flags.get('available'):
+            if self.gpt or flags.get('available'):
                 self.status.setText('音箱暂时不可用')
-                self.note.setText('也可以用麦克风提问，只看文字回答。')
+                self.note.setText('只看字幕时，语音仍会发至 OpenAI 并计费。' if self.gpt
+                                  else '也可以用麦克风提问，只看文字回答。')
                 self.captions.show()
-        elif not (flags.get('available') and flags.get('ready')):
+        elif not self.gpt and not (flags.get('available') and flags.get('ready')):
             self.subtitle.setText('本地语音识别或中文朗读不可用。请先核对语音模型。')
         else:
             self._consent()
@@ -199,13 +234,21 @@ class VoiceCall(QDialog):
         self.phase = 'consent'
         self.captions.hide()
         self.action.show()
+        self.hang.setText('取消')
+        if self.gpt:
+            self.status.setText('GPT 语音 · 只看字幕' if self.captions_only else '与 GPT 语音通话')
+            output = '只显示字幕，不会外放。' if self.captions_only else '回答从已保存的音箱档播放。'
+            self.subtitle.setText('每轮语音自动发送至 OpenAI，产生 API 费用。\n'
+                                  '前台最长 5 分钟，默认麦克风每轮最多 8 秒。\n' + output)
+            self.note.setText('只做问答，不发送本机历史记录，不执行指令。\n切到后台或挂断即停止后续发送。')
+            self.action.setText('同意计费并开始')
+            return
         self.status.setText('语音提问，只看字幕' if self.captions_only else '和 Halo 聊一会儿')
         reply = '回答只显示文字，不会外放。' if self.captions_only else '回答从已保存的音箱档朗读。'
         self.subtitle.setText('仅在本次前台通话使用默认麦克风，最长 5 分钟。每轮先停外放，'
                               '听你说最多 8 秒。' + reply + '静默或切到后台会结束。')
         self.note.setText('接续当前对话，仅做本地问答，不执行指令。\n不保存原音，文字显示在当前聊天。')
         self.action.setText('同意并开始')
-        self.hang.setText('取消')
 
     def _stage(self, phase, headline, caption='', *, action='打断', enabled=True):
         self.phase = phase
@@ -218,8 +261,10 @@ class VoiceCall(QDialog):
     def _start(self):
         self.started = monotonic()
         self.hang.setText('挂断')
-        self.note.setText('无声演示 · 合成文字输入，不使用麦克风或音箱' if self.demo
-                          else '本机问答 · 切到后台自动结束')
+        if self.demo:
+            self.note.setText('无声演示 · 合成文字输入，不使用麦克风或音箱')
+        else:
+            self.note.setText('GPT 语音 · 按量计费' if self.gpt else '本机问答 · 切到后台自动结束')
         self.timer.start()
         self._stage('pause', '准备通话…', enabled=False)
 
@@ -261,6 +306,7 @@ class VoiceCall(QDialog):
         self.timer.stop()
         self._release()
         self.ticket = self.generation = self.play_id = None
+        self.job_id = self.previous = ''
         self.question = ''
         self.context.clear()
         self.subtitle.clear()
@@ -290,7 +336,8 @@ class VoiceCall(QDialog):
             if self.serial != serial or self.phase != phase:
                 return
             if result is None:
-                self._stop('没有收到本轮回执，通话已结束。')
+                self._stop('未确认本轮 GPT 语音，已结束通话，未重试。' if self.gpt
+                           else '没有收到本轮回执，通话已结束。')
             elif self._live():
                 try:
                     callback(result)
@@ -307,17 +354,24 @@ class VoiceCall(QDialog):
             return False
         state = self.api.state
         if (not self._foreground() or not self._allowed(state)
-                or self.demo != bool(state.get('demo'))):
+                or self.demo != bool(state.get('demo')) or self.gpt != self._uses_gpt(state)):
             self._stop()
+            return False
+        if self.gpt and self.phase in ('arming', 'listening') and (issue := self._gpt_issue(state)):
+            self._stop(issue)
             return False
         return True
 
     def _action(self):
-        if self.phase == 'setup':
+        if self.phase in ('setup', 'gpt_setup'):
+            target = 'gpt' if self.phase == 'gpt_setup' else 'listen'
             self.reject()
-            self.api.go('listen')
+            self.api.go(target)
         elif self.phase == 'consent':
-            if self._foreground() and self._allowed(self.api.state):
+            self.refresh(self.api.state)
+            if self.phase != 'consent':
+                return
+            if self._foreground():
                 self._start()
             else:
                 self.reject()
@@ -325,10 +379,12 @@ class VoiceCall(QDialog):
             self._finish_input()
         elif self.phase == 'caption_read':
             self._stage('pause', '轮到你了', enabled=False)
-        elif self.phase in ('recognizing', 'asking', 'thinking', 'reading', 'speaking', 'demo_read'):
+        elif self.phase in ('recognizing', 'asking', 'thinking', 'reading', 'speaking', 'demo_read',
+                            'gpt_sending', 'gpt_wait'):
             self.serial += 1
             self._release()
             self.ticket = self.generation = self.play_id = None
+            self.job_id = ''
             self._stage('interrupting', '正在打断…', enabled=False)
             self.api.send('playback/stop', {}, done=self._callback('interrupting', self._interrupted))
 
@@ -344,6 +400,8 @@ class VoiceCall(QDialog):
             mode = '只看字幕' if self.captions_only else '前台通话'
             if self.demo:
                 mode = f'无声演示  {max(self.turn, 1)}/2'
+            elif self.gpt:
+                mode = 'GPT · API 计费' + (' · 只看字幕' if self.captions_only else '')
             self.timer_label.setText(f'{mode}　·　{seconds//60:02d}:{seconds%60:02d}')
             age = monotonic() - self.since
             if self.phase == 'pause' and age > .4:
@@ -365,8 +423,8 @@ class VoiceCall(QDialog):
                     self._finish_input()
                 else:
                     self.note.setText(f'麦克风已开启 · 本轮剩余 {8-int(age)} 秒')
-            elif age > (100 if self.phase == 'thinking' else 36 if self.phase == 'speaking' else 18):
-                self._stop('等待本机响应超时，通话已结束。')
+            elif age > {'thinking': 100, 'speaking': 36, 'gpt_wait': 50}.get(self.phase, 18):
+                self._stop('等待响应超时，通话已结束，未重试。')
         except Exception:
             self._stop('本轮出现异常，通话已结束。')
 
@@ -376,21 +434,29 @@ class VoiceCall(QDialog):
         if self.demo and self.turn == len(_SAMPLES):
             self._stop('两轮无声演示已结束。')
             return
+        if self.gpt and (issue := self._gpt_issue(self.api.state)):
+            self._stop(issue)
+            return
         self.serial += 1
         self.turn += 1
         self.generation = self.play_id = None
+        self.job_id = ''
         if self.demo:
             self.question = _SAMPLES[self.turn - 1]
             self._stage('demo_input', '模拟提问', self.question, enabled=False)
         else:
             self.note.setText('仅本次前台问答')
             self._stage('arming', '准备听你说…', '正在停止外放并申请本轮语音授权。', enabled=False)
-            self.api.act('speech', 'arm', {}, done=self._callback('arming', self._armed))
+            params = {}
+            if self.gpt:
+                params = {'realtime': True, 'captions': self.captions_only, 'previous': self.previous}
+            self.api.act('speech', 'arm', params, done=self._callback('arming', self._armed))
 
     def _armed(self, result):
         state = self.api.state
         self.ticket = result.get('ticket')
-        if (not self.ticket or not state['speech'].get('active') or state.get('demo')
+        if (not isinstance(self.ticket, str) or not self.ticket or not state['speech'].get('active')
+                or state.get('demo')
                 or (not self.captions_only and (not self.output or self.output != self._output_key(state)))):
             self._stop('本轮没有取得语音权限，或当前音箱档已变化。')
             return
@@ -431,7 +497,8 @@ class VoiceCall(QDialog):
         if stream is None or not stream.isReadable():
             raise ValueError()
         self.stream = stream
-        self._stage('listening', '正在听', '说完后停顿片刻，会自动识别。', action='说完了', enabled=False)
+        prompt = '说完停顿片刻，会自动发送至 OpenAI。' if self.gpt else '说完后停顿片刻，会自动识别。'
+        self._stage('listening', '正在听', prompt, action='说完了', enabled=False)
         stream.readyRead.connect(self._read)
 
     def _read(self):
@@ -454,20 +521,86 @@ class VoiceCall(QDialog):
             return
         if self.phase != 'listening' or not self._live():
             return
-        self._stage('recognizing', '正在识别…')
-        self.note.setText('麦克风已关闭 · 仅本机识别')
+        if self.gpt:
+            self._stage('gpt_sending', '正在发送本轮语音…')
+            self.note.setText('麦克风已关闭 · OpenAI Realtime')
+        else:
+            self._stage('recognizing', '正在识别…')
+            self.note.setText('麦克风已关闭 · 仅本机识别')
         try:
-            pcm = self.clip.pcm()
+            # Do not count the trailing silence of a brief click as a paid utterance.
+            pcm = b'' if self.gpt and self.clip.voiced < 8 else self.clip.pcm()
         except Exception:
             self._stop('本次录音格式无效，通话已结束。')
             return
         finally:
             self._release()
+        if self.phase not in ('recognizing', 'gpt_sending') or not self._live():
+            return
         if len(pcm) < 6400:
             self._stop('没有听到完整语音，通话已结束。')
             return
         ticket, self.ticket = self.ticket, None
-        self.api.recognize(pcm, ticket, self._callback('recognizing', self._transcribed))
+        state = self.api.state
+        if (not ticket or not state['speech'].get('active') or self.epoch != state.get('epoch')
+                or (not self.captions_only and self.output != self._output_key(state))):
+            self._stop('本轮授权或音箱已变化，未发送录音。')
+            return
+        if self.gpt:
+            if issue := self._gpt_issue(state):
+                self._stop(issue)
+                return
+            try:
+                self.api.realtime(pcm, ticket, self._callback('gpt_sending', self._submitted))
+            except Exception:
+                self._stop('未确认本轮 GPT 语音，已结束通话，未重试。')
+        else:
+            self.api.recognize(pcm, ticket, self._callback('recognizing', self._transcribed))
+
+    def _submitted(self, result):
+        # The Bridge installs the host snapshot before acknowledging the submission.
+        # Only a matching completed job can become the previous turn for this call.
+        job_id = result.get('id')
+        if not isinstance(job_id, str) or not job_id or job_id == self.previous:
+            self._stop('未能核对 GPT 语音编号，未重试。')
+            return
+        self.job_id = job_id
+        self._stage('gpt_wait', 'GPT 正在回答…')
+        self.refresh(self.api.state)
+
+    def _gpt_progress(self, state):
+        job = state['gpt'].get('job') or {}
+        if job.get('id') != self.job_id:
+            self._stop('本轮 GPT 语音已失效。')
+            return
+        if job.get('error'):
+            self._stop(job['error'])
+            return
+        text = job.get('text', '')
+        if job.get('busy') is True:
+            if isinstance(text, str):
+                self.subtitle.setText(_caption(text))
+            return
+        if job.get('busy') is not False or not isinstance(text, str) or not text.strip():
+            self._stop('未收到完整的 GPT 回答，通话已结束。')
+            return
+        play_id = job.get('play_id')
+        caption = _caption(text)
+        if self.captions_only:
+            if play_id != '':
+                self._stop('字幕模式收到异常播放状态，通话已结束。')
+                return
+            self._show_captions(caption)
+        else:
+            playback = state.get('audio', {}).get('playback', {})
+            if (not play_id or play_id != playback.get('id')
+                    or playback.get('state') not in _ACTIVE | {'completed'}):
+                self._stop('未能核对 GPT 回答的播放状态。')
+                return
+            self.play_id = play_id
+            self._stage('speaking', 'GPT 正在说', caption)
+        self.previous = self.job_id
+        self.exchanged.emit('语音提问', text)
 
     def _transcribed(self, result):
         text = (result.get('text') or '').strip()
@@ -503,12 +636,11 @@ class VoiceCall(QDialog):
             return
         self.context.append(dict(q=self.question, a=text))
         self.context = self.context[-3:]
-        caption = text if len(text) <= 128 else text[:126] + '…'
+        caption = _caption(text)
         if self.demo:
             self._stage('demo_read', '模拟朗读 · 无声', caption)
         elif self.captions_only:
-            self.read_seconds = max(4, min(15, len(caption) // 7 + 1))
-            self._stage('caption_read', 'Halo 的回答', caption, action='继续说')
+            self._show_captions(caption)
         else:
             self.note.setText('麦克风已关闭 · 长回复只朗读首句' if len(text) > 95 else '麦克风已关闭')
             self._stage('reading', '准备朗读…', caption)
@@ -516,6 +648,10 @@ class VoiceCall(QDialog):
         if not self.captions_only and self.phase == 'reading' and self._live():
             self.api.act('speech', 'answer', {'generation': self.generation},
                          done=self._callback('reading', self._playing))
+
+    def _show_captions(self, caption):
+        self.read_seconds = max(4, min(15, len(caption) // 7 + 1))
+        self._stage('caption_read', 'GPT 的回答' if self.gpt else 'Halo 的回答', caption, action='继续说')
 
     def _playing(self, _result):
         self.play_id = self.api.state.get('audio', {}).get('playback', {}).get('id')
@@ -529,14 +665,18 @@ class VoiceCall(QDialog):
     def refresh(self, state):
         if self.phase == 'closed' or self.ending:
             return
-        if not self._allowed(state) or bool(state.get('demo')) != self.demo:
+        if (not self._allowed(state) or bool(state.get('demo')) != self.demo
+                or self.gpt != self._uses_gpt(state)):
             self._stop()
             return
-        if self.phase in ('blocked', 'setup'):
+        if self.phase in ('blocked', 'setup', 'gpt_setup'):
             return
         flags = state['speech']
-        if not self.demo and not (flags.get('available') and flags.get('call_supported')
-                                  and (self.captions_only or flags.get('ready'))):
+        if self.gpt and self.phase in ('consent', 'arming', 'listening') and (issue := self._gpt_issue(state)):
+            self._stop(issue)
+            return
+        if not (self.demo or self.gpt) and not (flags.get('available') and flags.get('call_supported')
+                                               and (self.captions_only or flags.get('ready'))):
             self._stop('本机语音暂时不可用，通话已结束。')
             return
         if self.phase not in ('arming', 'interrupting') and state.get('epoch') != self.epoch:
@@ -546,20 +686,23 @@ class VoiceCall(QDialog):
             self._stop('音箱或保存的档位已变化，请重新核对。')
             return
         if self.phase == 'consent':
-            if state.get('writer', {}).get('busy') or state['speech'].get('active'):
+            if self._occupied(state):
                 self._stop('当前有其他语音或问答任务。')
             return
         if self.phase == 'listening' and not state['speech'].get('active'):
             self._stop()
             return
         writer = state.get('writer') or {}
-        if self.phase in ('thinking', 'reading', 'speaking', 'demo_read', 'caption_read'):
+        if not self.gpt and self.phase in ('thinking', 'reading', 'speaking', 'demo_read', 'caption_read'):
             if writer.get('generation') != self.generation:
                 self._stop('本轮回答已失效。')
                 return
-        if self.phase == 'thinking' and not writer.get('busy') and self._live():
+        if self.phase == 'gpt_wait' and self._live():
+            self._gpt_progress(state)
+        elif self.phase == 'thinking' and not writer.get('busy') and self._live():
             self._answer(writer)
-        elif self.phase == 'speaking':
+            return
+        if self.phase == 'speaking':
             playback = state.get('audio', {}).get('playback', {})
             if playback.get('id') != self.play_id:
                 self._stop('播放已切换，通话已结束。')

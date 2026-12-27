@@ -15,7 +15,8 @@ _VOICED = struct.pack('<hh', 1400, -1400) * 3200
 _QUIET = bytes(640 * 38)
 
 
-class VoiceCallTests(unittest.TestCase):
+class VoiceCallHarness:
+    """Shared in-memory Bridge and fake microphone for the two voice providers."""
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
@@ -112,6 +113,8 @@ class VoiceCallTests(unittest.TestCase):
         self.state['writer'].update(busy=False, answer=text)
         self.dialog.refresh(self.state)
 
+
+class VoiceCallTests(VoiceCallHarness, unittest.TestCase):
     def test_demo_two_turns_with_context_no_speech_io(self):
         self.state['demo'] = True
         self.state['speech'].update(ready=False, available=False)

@@ -36,12 +36,14 @@ def _normalized(msg):
     return re.sub(r"[。？！.!?，, ]", "", msg)
 
 
-def chat_command(text) -> bool:
+def chat_command(text, *, cloud=False) -> bool:
     """Pure routing hint. The Life handler still validates authority and task versions."""
     if not isinstance(text, str):
         return False
     msg = text.strip()
     normalized = _normalized(msg)
+    if cloud and not FORBIDDEN.search(msg) and (normalized in GREETINGS or SUGGEST.fullmatch(msg)):
+        return False
     return bool(normalized in STOP | FIRST | QUIET | FINISH | DELAY | FOCUS | GREETINGS
                 or FORBIDDEN.search(msg) or LATER.fullmatch(normalized)
                 or NEW.fullmatch(msg) or SUGGEST.fullmatch(msg) or msg.startswith("记一餐"))

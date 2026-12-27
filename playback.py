@@ -6,6 +6,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from voice import ZH_MORNING
+from audio_adapter import LivePCM
 
 PROFILES = ("open", "closed", "desk", "night")
 ERRORS = {
@@ -243,7 +244,7 @@ class Sound:
                     heard_level = next(d["volume"] for d in devices if d["id"] == p["device_id"])
                     clip = self.voice.clips.get("morning" if claim else "preview", b"")
                     if reply and not self.demo:
-                        clip = self.voice.reply(reply)
+                        clip = reply if isinstance(reply, LivePCM) else self.voice.reply(reply)
                         if cancel.is_set() or self.fault(p, self.adapter.devices()):
                             result = "device_changed"
                             break

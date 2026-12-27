@@ -32,7 +32,7 @@ FILES = {
     "/style.css": ("style.css", "text/css"),
 }
 ROUTES = {
-    **{("POST", "/v1/work/" + k):(k,"action data") for k in ("life","senses","platform","speech","writer")},
+    **{("POST", "/v1/work/" + k):(k,"action data") for k in ("life","senses","platform","speech","writer","gpt")},
     ("POST", "/v1/voice/preset"): ("preset", "name"),
     ("POST", "/v1/voice/preview"): ("preview", "delay"),
     ("POST", "/v1/audio/volume"): ("volume", "volume"),
@@ -73,6 +73,7 @@ class Host(Workspace):
         with self.lock:
             self.epoch = secrets.token_hex(12)
             self.listen_ticket = None
+            self.cloud.stop()
             self.sound.stop()
             if cancel_writer:
                 self.writer.stop()
@@ -83,6 +84,8 @@ class Host(Workspace):
             self.pair.clear()
             self.platform.invalidate()
             self.writer.stop(clear=True)
+            self.cloud.stop(clear=True)
+            self.cloud.budget.invalidate()
             self.life.invalidate()
 
     def tick(self):
@@ -154,11 +157,11 @@ class Host(Workspace):
                 require(self.seen[key] == fingerprint, "同一操作编号不可更换参数。")
                 return self.snapshot(role)
             if action in ("preview", "preset", "event", "replay", "volume", "save", "limit", "default",
-                          "life","senses","platform","speech","writer"):
+                          "life","senses","platform","speech","writer","gpt"):
                 require(equals(self.epoch, epoch), "电脑端状态已变化，请核实后重试。")
             result = None
             try:
-                if action in ("life","senses","platform","speech","writer"):
+                if action in ("life","senses","platform","speech","writer","gpt"):
                     result = self.module(action,body,role,token) or {}
                 else:
                     self.check_audio_policy(action)
@@ -252,7 +255,7 @@ class Request(BaseHTTPRequestHandler):
                 return self.reply(200, {"service": "Halo", "version": "0.6", "ok": True})
             body = None
         else:
-            if self.command == "POST" and self.path == "/v1/speech/pcm":
+            if self.command == "POST" and self.path in ("/v1/speech/pcm", "/v1/speech/realtime"):
                 if (self.headers.get("Origin") != srv.origin or "Transfer-Encoding" in self.headers
                         or self.headers.get_content_type() != "application/octet-stream"):
                     raise Denied("本次输入未授权。")
@@ -262,13 +265,19 @@ class Request(BaseHTTPRequestHandler):
                 require(auth.startswith("Bearer "))
                 payload = self.rfile.read(length)
                 require(len(payload) == length)
+                if self.path == "/v1/speech/realtime":
+                    if not srv.local:
+                        raise Denied("仅限电脑前台。")
+                    return self.reply(200, srv.host.cloud.submit(
+                        auth[7:], self.headers.get("X-Voice-Ticket", ""),
+                        self.headers.get("X-Control-Epoch", ""), payload))
                 return self.reply(200,srv.host.recognize(auth[7:],self.headers.get("X-Voice-Ticket",""),payload))
             if (self.headers.get("Origin") != srv.origin or "Transfer-Encoding" in self.headers
                     or self.headers.get_content_type() != "application/json"):
                 raise Denied("请从本机控制台或已配对网页发起。")
             length = int(self.headers.get("Content-Length", "0"))
             # A UTF-8 message and three escaped Q/A pairs may exceed the general body limit.
-            dialogue = srv.local and self.command == "POST" and self.path == "/v1/work/writer"
+            dialogue = srv.local and self.command == "POST" and self.path in ("/v1/work/writer", "/v1/work/gpt")
             require(0 < length <= (65536 if dialogue else 16384))
             body = json.loads(self.rfile.read(length))
             require(type(body) is dict)

@@ -39,6 +39,7 @@ def start_host(demo,slot):
 
 def main():
     parser=argparse.ArgumentParser(description="Halo Windows")
+    parser.add_argument("--gpt",action="store_true")
     parser.add_argument("--demo",action="store_true")
     parser.add_argument("--slot",default="primary")
     parser.add_argument("--attached",action="store_true",help="Connect to an existing host only.")
@@ -47,7 +48,7 @@ def main():
     app.setApplicationName("Halo")
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
-    channel="halo-conversation-"+hashlib.sha256((os.getenv("LOCALAPPDATA","")+str(args.demo)).encode()).hexdigest()[:24]
+    channel="halo-gpt-"+hashlib.sha256((os.getenv("LOCALAPPDATA","")+str(args.demo)).encode()).hexdigest()[:24]
     other=QLocalSocket()
     other.connectToServer(channel)
     if other.waitForConnected(220):
@@ -57,6 +58,7 @@ def main():
     listener.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
     api=Bridge(args.demo)
     window=MainWindow(api)
+    if args.gpt: window.go("gpt")
 
     def raise_it():
         client=listener.nextPendingConnection()

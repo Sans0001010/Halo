@@ -13,6 +13,8 @@ Halo 0.6 是一个本地开发版。[Windows 桌面应用](docs/windows-native.m
 
 已配置运行环境时，双击 `Start.cmd` 就能打字聊天。点「语音通话」开启一次前台对话，回答时暂停收音，切换到后台会结束。没有安全音箱档时可只看字幕。模型对话仅保留在本窗口。语音只做问答，待办与设备操作由管家单独处理。
 
+在「设置与工具 → GPT 与语音」可以启用 [OpenAI 文字问答和实时语音](docs/gpt.md)。密钥只填在 Windows 设置页。核对余额后才可发起付费调用，确认到期或费用不明时暂停。Halo 不会自动充值。
+
 `Demo.cmd` 会打开无声版。输入「今天有什么安排？」查看示例待办。要试声音控制，点输入框左下角的加号，选「声音与手机」。其他功能在「设置与工具」。详见[使用和构建说明](docs/windows-native.md)。
 
 ## 首次配置无声演示
@@ -49,7 +51,7 @@ python -m venv .venv
 - [普通话语音](docs/speech-models.md) 使用 MeloTTS 和 SenseVoiceSmall。需要 NumPy、SciPy 和 ONNX Runtime。手动授权后可进行最长 8 秒的前台输入，原始音频不写入 Halo 数据库。短句可能误识别，转写需要核对。紧急停止使用按钮。
 - 电脑端可选 [Qwen3-0.6B](https://modelscope.cn/models/Qwen/Qwen3-0.6B) 和 PyTorch CPU。普通对话最多参考最近三轮问答，输出不执行操作。模型放在项目相邻的 `Halo-Models/qwen` 目录。`python tools/text_files.py` 默认只检查本地文件，明确需要获取公开数据后才使用 `--fetch-missing`，下载需要 requests 和约 1.52 GB 存储空间。
 - [十四个生活模块](docs/life.md) 支持单独暂停。私人记录和设置由当前 Windows 账户的 DPAPI 保护。数据保存在 `%LOCALAPPDATA%\Halo`。不应提交数据库、证书、音视频、真实账户或授权链接。
-- [起床观察和相机](docs/senses.md) 使用模拟事件与合成画面。真实健康账户、家庭摄像头、云端收费、对外发信和生产更新未接入。[开放平台](docs/platform.md) 演练插件权限、预算和回滚。
+- [起床观察和相机](docs/senses.md) 使用模拟事件与合成画面。真实健康账户、家庭摄像头、对外发信和生产更新未接入。[开放平台](docs/platform.md) 演练插件权限、预算和回滚。
 - [隔离测试](tests) 使用临时数据库与模拟设备。安装对应测试依赖后运行 `python -B -X utf8 -m unittest discover -s tests -v`。旧网页的兼容性测试需要 Playwright 和本机 Chrome、Edge 或 Chromium。启动 Qt 应用无需浏览器。模型缺失时部分用例会跳过。`python -B -X utf8 tools/soak.py` 加速回放合成的一天。
 
 ## 许可证
