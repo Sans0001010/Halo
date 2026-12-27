@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 import time
-import webbrowser
+from desktop.open_app import open_window
 from contextlib import closing
 from datetime import datetime
 from uuid import uuid4
@@ -119,7 +119,7 @@ def main():
     parser = argparse.ArgumentParser(description="Halo · 个人管家")
     parser.add_argument("action", nargs="?", default="start",
                         choices=("start", "run", "status", "stop", "restart", "backup", "restore"))
-    parser.add_argument("--quiet", action="store_true", help="启动时不打开浏览器")
+    parser.add_argument("--quiet", action="store_true", help="仅启动主机与托盘")
     parser.add_argument("--demo", action="store_true", help="独立、无声的模拟音箱")
     parser.add_argument("--slot", default="primary", help="使用指定名称的数据副本")
     parser.add_argument("--from-backup", help="恢复时指定本机备份编号")
@@ -173,7 +173,7 @@ def main():
         return
     if running:
         if not args.quiet:
-            webbrowser.open(f"http://127.0.0.1:{port}/#token=" + details["desktop"])
+            open_window(args.demo)
     else:
         command = [str(Path(sys.executable).with_name("pythonw.exe")), "-B", "-X", "utf8",
                    str(Path(__file__).resolve()), "run", "--slot", args.slot]

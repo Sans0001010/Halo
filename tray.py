@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 import time
-import webbrowser
+from desktop.open_app import open_window
 
 
 def run_tray(host, server, folder, auto_open):
@@ -33,9 +33,9 @@ def run_tray(host, server, folder, auto_open):
 
     def open_control():
         if host.active():
-            webbrowser.open(server.origin + "/#token=" + host.desktop)
+            open_window(host.demo)
 
-    menu.addAction("打开控制台", open_control)
+    menu.addAction("打开 Halo 应用", open_control)
     menu.addAction("停止播放、倒计时与生成", lambda: host.stop())
     menu.addAction("开启隐私模式", host.hide)
     menu.addAction("撤销手机配对并停止", host.revoke)
@@ -68,7 +68,7 @@ def run_tray(host, server, folder, auto_open):
         text = (f"手机入口  {host.pair.lan}\n\n公开根证书  {certificate}\nSHA-256\n{digest}\n\n"
                 "仅把 .cer 通过可信渠道交给本人的 iPhone，先核对指纹。"
                 "信任根证书会改变手机的信任设置，请自行决定。不要传输其他文件。"
-                "如不接受，请关闭局域网并使用延迟试听。请勿绕过浏览器证书警告。\n\n"
+                "如不接受，请关闭局域网并使用延迟试听。请勿绕过证书警告。\n\n"
                 "连接就绪后在电脑控制台生成临时配对码，在两端核对四位数字。")
         dialog = QMessageBox(QMessageBox.Icon.Information, name, text)
         dialog.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

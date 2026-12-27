@@ -7,11 +7,11 @@
 
 ![晨光山谷](web/valley.svg)
 
-Halo 0.6 是一个本地开发版。可以站在另一个房间，用手机控制电脑音箱试听、调音、停止和保存。两端可以共享普通待办。模型、局域网连接、麦克风和真实输出都可以分别停用。
+Halo 0.6 是一个本地开发版。[Windows 桌面应用](docs/windows-native.md) 使用 PySide6 和 Qt Widgets，[iPhone 随身端](ios/README.md) 使用 SwiftUI。两端的界面都由应用控件绘制。Python 主机在电脑上处理晨报、语音、音箱档案和授权。手机配对后可以遥控试听、调音、停止和保存，另行授权后可以共享普通待办。
 
 ## 先试无声演示
 
-Windows 11 x64，Python 3.13 和当前用户桌面。核对 [依赖](requirements.txt) 后可在项目目录使用独立虚拟环境。以下命令只为托盘演示准备 PySide6。可选的模型、HTTPS 和测试依赖另见下文。
+在 Windows 11 x64 上使用 Python 3.13。核对[依赖](requirements.txt) 后可在项目目录使用独立虚拟环境。以下命令会安装桌面窗口和托盘使用的 PySide6，并启动无声版。可选的模型、HTTPS 和测试依赖另见下文。
 
 ```powershell
 python -m venv .venv
@@ -19,7 +19,9 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -B -X utf8 house.py start --demo
 ```
 
-已经配置好 Python 环境时可以双击 `Demo.cmd`。打开「今天」查看两条演示待办。在「声音与手机」确认模拟音箱，选择延迟或打开模拟手机页，核对两端配对号，尝试调音、停止及保存。无声版与个人版数据隔离。演练不需要真实设备或账户。
+已经配置好 Python 环境时可以双击 `Demo.cmd`。在「今天」查看两条演示待办。在「声音与手机」确认模拟音箱，调整 Halo 音量，点「试听同一句」，然后停止并保存当前档。没有配对时可在电脑上选择「延迟试听」。无声版与个人版数据隔离。要看手机上的配对和遥控流程，请使用下方的 Apple 模拟器测试。
+
+源码版直接启动 Qt 窗口。如需在本机生成 `Halo.exe`，请按[Windows 构建说明](docs/windows-native.md)使用 PyInstaller。打包后的客户端仍需要项目里的 Python 主机和本地运行环境。
 
 | 操作 | 在配置好依赖的环境下使用 |
 |---|---|
@@ -44,7 +46,7 @@ python -m venv .venv
 - 电脑端可选 [Qwen3-0.6B](https://modelscope.cn/models/Qwen/Qwen3-0.6B) 和 PyTorch CPU。仅处理本次短文本，输出不执行操作。模型放在项目相邻的 `Halo-Models/qwen` 目录。`python tools/text_files.py` 默认只检查本地文件，明确需要获取公开数据后才使用 `--fetch-missing`，下载需要 requests 和约 1.52 GB 存储空间。
 - [十四个生活模块](docs/life.md) 支持单独暂停。私人记录和设置由当前 Windows 账户的 DPAPI 保护。数据保存在 `%LOCALAPPDATA%\Halo`。不应提交数据库、证书、音视频、真实账户或授权链接。
 - [起床观察和相机](docs/senses.md) 使用模拟事件与合成画面。真实健康账户、家庭摄像头、云端收费、对外发信和生产更新未接入。[开放平台](docs/platform.md) 演练插件权限、预算和回滚。
-- [隔离测试](tests) 使用临时数据库与模拟设备。安装对应测试依赖后运行 `python -B -X utf8 -m unittest discover -s tests -v`。浏览器测试需要 Playwright 和本机 Chrome、Edge 或 Chromium。模型缺失时部分用例会跳过。`python -B -X utf8 tools/soak.py` 加速回放合成的一天。
+- [隔离测试](tests) 使用临时数据库与模拟设备。安装对应测试依赖后运行 `python -B -X utf8 -m unittest discover -s tests -v`。旧网页的兼容性测试需要 Playwright 和本机 Chrome、Edge 或 Chromium。启动 Qt 应用无需浏览器。模型缺失时部分用例会跳过。`python -B -X utf8 tools/soak.py` 加速回放合成的一天。
 
 ## 许可证
 
