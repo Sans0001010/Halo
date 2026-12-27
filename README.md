@@ -30,12 +30,13 @@ python -m venv .venv
 
 个人版只监听回环地址的 8865 端口，演示版为 8866。授权入口由托盘打开。Windows 默认输出必须是本人核对的外放音箱。初次试听从应用音量 3% 开始，不解除系统静音。若耳机和音箱共享物理插孔，系统可能无法区分，务必先核对实际接线。
 
-## 在 iPhone 上使用
+## 运行 iPhone 原生应用
 
-1. 电脑端需有 `cryptography`。二维码还需要 `opencv-python`。仅在可信家庭网络上，从托盘按需开放 HTTPS 入口并核对证书。局域网监听最多 30 分钟，临时配对最多 20 分钟。
-2. [Safari 主屏幕网页 App](ios/README.md) 支持通过浏览器使用。手机默认只有试听、调音、停止、保存权限。由电脑另行允许后才能接续对话和普通待办。
-3. [原生 iPhone 工程](ios/Halo.xcodeproj/project.pbxproj) 用 SwiftUI 和 WebKit 实现，要求 iOS 18.4 或更新系统。手机仅使用文字与按钮。需要同一网络内正在运行的电脑主机。
-4. [GitHub Actions](https://github.com/Sans0001010/Halo/actions/workflows/iphone.yml) 仅支持手动运行，在标准 macOS 环境中验证地址规则，用 iPhoneOS SDK 编译 Release 并生成 `Halo-unsigned.ipa` 与 SHA-256 摘要。产物保留 7 天。安装到设备前需自行使用受信任的开发者签名。构建不读取 Apple 凭据、不发布版本。另见 [签名方案](docs/iphone-options.md)。
+[Halo iOS](ios/README.md) 使用 SwiftUI 和 URLSession，部署目标为 iOS 18.4。手机原生控件直接调用主机的 JSON 接口。日常遥控只有试听、调音、停止和保存权限，接续本地指令和普通待办须在电脑核准时单独勾选。
+
+- 在 [GitHub Actions](https://github.com/Sans0001010/Halo/actions/workflows/iphone.yml) 手动选择 `simulator` 模式，标准 macOS 运行器会选择可用的 iPhone、启动 Apple 模拟器并执行 XCUITest。截图见该次运行的 `Halo-Simulator` 附件。只用合成数据，不连接家庭主机，也不需要 Apple 开发者账号。
+- 有 Mac 时可在 Xcode 运行 Halo 方案，加入 `-HaloSimulatorDemo` 参数进入同样的离线演练。模拟器测试与真机测试分开记录。GitHub 托管运行器提供自动化和截图，无法在 Windows 上实时点击它的屏幕。
+- `device` 模式保留按需构建设备包的能力。该模式只编译未签名的 iPhoneOS IPA，不安装和发布。实机连接前分别核对开发签名、家庭内网地址和证书信任。仅由机主主动开启 HTTPS，监听最长 30 分钟，配对最长 20 分钟。电脑需要 cryptography，离线二维码可选 opencv-python。
 
 ## 可选功能与边界
 
