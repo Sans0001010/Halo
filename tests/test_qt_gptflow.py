@@ -80,6 +80,7 @@ class GPTFlow(unittest.TestCase):
         page.key.setText("sk-proj-OFFLINE-test-only")
         page.save.click()
         self.wait(lambda:page.amount.isEnabled())
+        page.details.click()
         page.amount.setText("1.50")
         page.confirmed.click()
         page.enable.click()

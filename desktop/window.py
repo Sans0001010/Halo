@@ -1,3 +1,5 @@
+import halo_core
+from .motion import enabled,appear
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import QMenu,QLineEdit,QSizePolicy
 from .chat import ChatPage
@@ -28,11 +30,10 @@ class GuardPage(QWidget):
         self.status=label("","muted",wrap=True)
         p.addWidget(self.status)
         self.cut=button("撤销配对并停止",lambda:api.send("pair/revoke"),"danger")
-        p.addLayout(line(button("音箱和手机",lambda:api.go("listen")),button("查看设备范围",lambda:api.go("home")),self.cut,None))
+        p.addLayout(line(button("音箱和手机",lambda:api.go("listen")),button("提醒与记忆",lambda:api.go("attention")),self.cut,None))
         p=card(outer,"数据与操作")
-        for t in ("通话需确认，每轮最多 8 秒。启用 GPT 后，发言和云端问答会传给 OpenAI。无后台录音或家庭视频输入。",
-                  "待办与管家指令保存在当前 Windows 账户。模型问答只在本窗口内保留，最多参考当前对话最近三轮，关窗或进入隐私模式后清除。",
-                  "摄像头、健康和日历未连接。GPT 余额未核对时暂停付费调用。插件演练只使用虚构目标，自动发布关闭。"):
+        for t in ("通话只在前台采集声音。关窗会清空聊天，待办和长期记忆保留在本机。",
+                  "主动聊天和天气权限在「主动提醒与记忆」中管理。"):
             p.addWidget(label(t,"muted",wrap=True))
         outer.addStretch()
 
@@ -131,10 +132,17 @@ class MainWindow(QMainWindow):
         self.recents=scroll(history)
         self.recents.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         nav.addWidget(self.recents,1)
-        self.tools=item("设置与工具","settings",self.options)
+        self.tools=item("设置","settings",self.options)
+        self.tools.setAccessibleName("设置")
         nav.addWidget(self.tools)
         self.menu=QMenu(self)
-        for key in ("attention","gpt","listen","controls","life","memory","home","demo","scenes","platform"):
+        try:
+            choices=halo_core.call("navigation",demo=api.demo)
+        except halo_core.CoreError:
+            choices=("attention","gpt","listen","controls","life","memory")
+            if api.demo:
+                choices+=("home","demo","scenes","platform")
+        for key in choices:
             if key in ("life","demo"):
                 self.menu.addSeparator()
             title,_,path=PAGES[key]
@@ -158,7 +166,7 @@ class MainWindow(QMainWindow):
         self.stop=button("停止",self.halt,"danger")
         self.stop.hide()
         self.quick=tool("new","新对话",self.new_chat,size=36)
-        self.extra=tool("more","设置与工具",self.options,size=36,glyph=20)
+        self.extra=tool("more","设置",self.options,size=36,glyph=20)
         actions=line(self.menu_btn,self.back,(self.title,1),self.unread,self.badge,self.stop,self.privacy,
                      self.quick,self.extra,gap=6)
         actions.setContentsMargins(15,11,16,9)
@@ -205,6 +213,21 @@ class MainWindow(QMainWindow):
     def toggle_side(self):
         if self.wide:
             self.pinned=not self.pinned
+            if enabled() and self.isVisible():
+                from PySide6.QtCore import QVariantAnimation, QEasingCurve
+                if hasattr(self,"slide"):
+                    self.slide.stop()
+                    self.slide.deleteLater()
+                self.slide=QVariantAnimation(self)
+                self.slide.setDuration(180)
+                self.slide.setEasingCurve(QEasingCurve.OutCubic)
+                self.slide.setStartValue(self.side.width() if self.side.isVisible() else 0)
+                self.slide.setEndValue(236 if self.pinned else 0)
+                self.side.setVisible(True)
+                self.slide.valueChanged.connect(lambda v:self.side.setFixedWidth(int(v)))
+                self.slide.finished.connect(self.panel)
+                self.slide.start()
+                return
         else:
             self.compact_open=not self.compact_open
         self.panel()
@@ -301,6 +324,7 @@ class MainWindow(QMainWindow):
         self.toast.move((self.width()+origin-self.toast.width())//2,13)
         self.toast.raise_()
         self.toast.show()
+        appear(self.toast)
         self.timer.start(4200)
 
     def protect(self):
@@ -342,7 +366,10 @@ class MainWindow(QMainWindow):
                 box=scroll(wrapper)
             self.boxes[key]=box
             self.stack.addWidget(box)
+        previous=self.stack.currentWidget()
         self.stack.setCurrentWidget(self.boxes[key])
+        if key!="chat" and previous is not self.boxes[key]:
+            appear(self.boxes[key])
         self.pages[key].refresh(self.api.state)
         if key=="chat":
             self.pages[key].input.setFocus()

@@ -153,7 +153,7 @@ class VoiceCall(QDialog):
         gpt = state.get('gpt', {})
         if gpt.get('ready') is True and gpt.get('voice_ready') is True:
             return ''
-        return gpt.get('reason') or '请先核对 GPT 语音权限和 API 可用余额。'
+        return gpt.get('reason') or '请检查语音权限和项目设置。'
 
     @staticmethod
     def _output_key(state):
@@ -182,7 +182,7 @@ class VoiceCall(QDialog):
         self.action.setEnabled(True)
         self.timer_label.setText('Halo　·　无声演示' if self.demo else 'Halo　·　本机语音')
         if self.gpt:
-            self.timer_label.setText('GPT 语音　·　OpenAI Realtime')
+            self.timer_label.setText('语音通话')
         self.status.setText('暂时不能通话')
         self.note.clear()
         flags, writer = state.get('speech', {}), state.get('writer', {})
@@ -194,7 +194,7 @@ class VoiceCall(QDialog):
             self.phase = 'gpt_setup'
             self.status.setText('GPT 语音暂不可用')
             self.subtitle.setText(issue)
-            self.note.setText('未启动麦克风。可在设置中核对余额或切回本机。')
+            self.note.setText('未启动麦克风。可在设置中检查。')
             self.action.setText('去 GPT 设置')
             self.action.show()
         elif self._occupied(state):
@@ -214,7 +214,7 @@ class VoiceCall(QDialog):
             self.action.show()
             if self.gpt or flags.get('available'):
                 self.status.setText('音箱暂时不可用')
-                self.note.setText('只看字幕时，语音仍会发至 OpenAI 并计费。' if self.gpt
+                self.note.setText('也可以只看字幕。' if self.gpt
                                   else '也可以用麦克风提问，只看文字回答。')
                 self.captions.show()
         elif not self.gpt and not (flags.get('available') and flags.get('ready')):
@@ -238,10 +238,9 @@ class VoiceCall(QDialog):
         if self.gpt:
             self.status.setText('GPT 语音 · 只看字幕' if self.captions_only else '与 GPT 语音通话')
             output = '只显示字幕，不会外放。' if self.captions_only else '回答从已保存的音箱档播放。'
-            self.subtitle.setText('每轮语音自动发送至 OpenAI，产生 API 费用。\n'
-                                  '前台最长 5 分钟，默认麦克风每轮最多 8 秒。\n' + output)
-            self.note.setText('只做问答，不发送本机历史记录，不执行指令。\n切到后台或挂断即停止后续发送。')
-            self.action.setText('同意计费并开始')
+            self.subtitle.setText('语音发送至 OpenAI，产生 API 费用。' + output)
+            self.note.setText('最长 5 分钟，每轮 8 秒。切到后台即结束。')
+            self.action.setText('开始通话')
             return
         self.status.setText('语音提问，只看字幕' if self.captions_only else '和 Halo 聊一会儿')
         reply = '回答只显示文字，不会外放。' if self.captions_only else '回答从已保存的音箱档朗读。'
@@ -253,6 +252,7 @@ class VoiceCall(QDialog):
     def _stage(self, phase, headline, caption='', *, action='打断', enabled=True):
         self.phase = phase
         self.since = monotonic()
+        self.mark.live=phase in ("listening","speaking","caption_read")
         self.status.setText(headline)
         self.subtitle.setText(caption)
         self.action.setText(action)
@@ -264,7 +264,7 @@ class VoiceCall(QDialog):
         if self.demo:
             self.note.setText('无声演示 · 合成文字输入，不使用麦克风或音箱')
         else:
-            self.note.setText('GPT 语音 · 按量计费' if self.gpt else '本机问答 · 切到后台自动结束')
+            self.note.clear()
         self.timer.start()
         self._stage('pause', '准备通话…', enabled=False)
 
@@ -401,7 +401,7 @@ class VoiceCall(QDialog):
             if self.demo:
                 mode = f'无声演示  {max(self.turn, 1)}/2'
             elif self.gpt:
-                mode = 'GPT · API 计费' + (' · 只看字幕' if self.captions_only else '')
+                mode = '只看字幕' if self.captions_only else '通话中'
             self.timer_label.setText(f'{mode}　·　{seconds//60:02d}:{seconds%60:02d}')
             age = monotonic() - self.since
             if self.phase == 'pause' and age > .4:
@@ -565,7 +565,7 @@ class VoiceCall(QDialog):
             self._stop('未能核对 GPT 语音编号，未重试。')
             return
         self.job_id = job_id
-        self._stage('gpt_wait', 'GPT 正在回答…')
+        self._stage('gpt_wait', '正在想…')
         self.refresh(self.api.state)
 
     def _gpt_progress(self, state):
@@ -598,7 +598,7 @@ class VoiceCall(QDialog):
                 self._stop('未能核对 GPT 回答的播放状态。')
                 return
             self.play_id = play_id
-            self._stage('speaking', 'GPT 正在说', caption)
+            self._stage('speaking', '正在说', caption)
         self.previous = self.job_id
         self.exchanged.emit('语音提问', text)
 

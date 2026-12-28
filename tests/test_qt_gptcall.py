@@ -32,7 +32,7 @@ class GPTCallTests(VoiceCallHarness, unittest.TestCase):
         self.assertEqual(d.phase, 'consent')
         self.assertIn('OpenAI', d.subtitle.text())
         self.assertIn('API 费用', d.subtitle.text())
-        self.assertIn('计费', d.action.text())
+        self.assertEqual('开始通话', d.action.text())
         self.assertFalse(self.calls)
         self.assertFalse(d.context)
         self.open_source.assert_not_called()

@@ -221,7 +221,7 @@ class ListenPage(QWidget):
         exists=bool(p["connected"] or self.check or p["code"])
         text=("已授权对话与普通待办" if p.get("companion") else "仅授权音箱遥控") if p["connected"] else (
             "请在两端核对数字，默认仅授权试听、调音、停止与保存。" if self.check else
-            "隐私或访客模式暂停配对。" if guarded else "仅在需要时从 Halo 托盘开放局域网。模拟器离线演练无需配对。")
+            "隐私或访客模式暂停配对。" if guarded else "从 Halo 托盘开启局域网配对。")
         if exists:text+=f"　剩余 {p['expires']} 秒"
         if str(p["url"]).startswith("https://"):text+="\n"+p["url"]
         self.pair_status.setText(text)

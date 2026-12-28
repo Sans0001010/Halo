@@ -1,14 +1,16 @@
 """Conversation UI. Model turns live only in this window and never enter Life history."""
 import re
+import halo_core
 from datetime import datetime
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import Qt, QTimer, Signal, QPoint
+from PySide6.QtCore import Qt, QTimer, Signal, QPoint, QSize
 from PySide6.QtGui import QColor, QPalette, QTextOption, QFontMetrics
 from PySide6.QtWidgets import (QWidget, QPlainTextEdit, QFrame, QMenu, QStackedWidget,
                                QGraphicsDropShadowEffect, QApplication, QSizePolicy)
 from life import chat_command, QUIET, STOP, _normalized
 from reminder_rules import assistant_command
+from .motion import appear, PendingLabel
 from .theme import label, layout, line, scroll, erase, button
 from .chat_style import HaloMark, tool, icon
 
@@ -27,6 +29,11 @@ class Thread:
     turns: list = field(default_factory=list)
     draft: str = ""
     question: str = ""
+    stamp: str = ""
+    weather_city: str = ""
+    weather_day: int = 0
+    weather_waiting: bool = False
+    weather_follow: bool = False
 
     def context(self,cloud=False):
         return [dict(q=t.q,a=t.a) for t in self.turns
@@ -123,7 +130,18 @@ class Message(QWidget):
         q=line(None,self.question)
         rows.addLayout(q)
         rows.addSpacing(23)
-        self.reply=label(turn.a or "正在思考…","botMessage" if turn.a else "quiet",wrap=True)
+        if turn.a:
+            self.reply=label(turn.a,"botMessage",wrap=True)
+            if turn.mode in ("gpt","weather","model") and not turn.error:
+                try:
+                    fmt=halo_core.call("render",text=turn.a)
+                    if fmt["rich"]:
+                        self.reply.setTextFormat(Qt.RichText)
+                        self.reply.setText(fmt["text"])
+                except halo_core.CoreError:
+                    pass
+        else:
+            self.reply=PendingLabel("正在查天气" if turn.mode=="weather" else "正在思考")
         self.reply.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.reply.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         self.reply.setAccessibleName("Halo")
@@ -192,7 +210,7 @@ class ChatPage(QWidget):
         self.serial=0
         outer=layout(self,gap=0)
         self.wrap=QWidget()
-        self.wrap.setMaximumWidth(750)
+        self.wrap.setMaximumWidth(782)
         self.wrap.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
         center=layout(h=True,gap=0)
         center.addStretch(1)
@@ -245,8 +263,8 @@ class ChatPage(QWidget):
         box=layout(self.frame,gap=10)
         box.setContentsMargins(14,14,12,11)
         shadow=QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(17)
-        shadow.setOffset(0,3)
+        shadow.setBlurRadius(26)
+        shadow.setOffset(0,5)
         shadow.setColor(QColor(20,20,36,21))
         self.frame.setGraphicsEffect(shadow)
         self.plus=tool("plus","对话工具",self.actions,size=34,glyph=21)
@@ -255,11 +273,17 @@ class ChatPage(QWidget):
         self.input.textChanged.connect(self.controls)
         self.engine=button("本地",lambda:self.api.go("gpt"),"mini")
         self.engine.setFixedHeight(31)
+        self.engine.setIcon(icon("down","#686970"))
+        self.engine.setIconSize(QSize(15,15))
+        self.engine.setLayoutDirection(Qt.RightToLeft)
+        self.engine.setMinimumWidth(62)
         self.engine.setAccessibleName("GPT 与语音设置")
         self.engine.setVisible(not api.demo)
         self.speak=tool("mic","语音输入，需先确认",self.voice,size=36,glyph=22)
         self.submit=tool("up","发送",self.submit_or_stop,size=36,glyph=22,kind="send",ink="white")
-        self.call=button("  语音通话",self.start_call,"call")
+        self.call=button("",self.start_call,"call")
+        self.call.setFixedWidth(36)
+        self.call.setToolTip("语音通话")
         self.call.setIcon(icon("wave","#ffffff"))
         self.call.setAccessibleName("语音通话")
         self.call.setFixedHeight(36)
@@ -291,9 +315,8 @@ class ChatPage(QWidget):
     def actions(self):
         menu=self.menu
         menu.clear()
-        menu.addAction(icon("tasks"),"今天有什么安排？",lambda:self.send("今天有什么安排？"))
         menu.addAction(icon("clock"),"主动提醒与记忆",lambda:self.api.go("attention"))
-        menu.addAction(icon("clock"),"管理待办",lambda:self.api.go("today"))
+        menu.addAction(icon("tasks"),"待办",lambda:self.api.go("today"))
         menu.addAction(icon("sound"),"声音与手机",lambda:self.api.go("listen"))
         menu.addSeparator()
         a=menu.addAction("临时查询")
@@ -321,7 +344,7 @@ class ChatPage(QWidget):
         self.engine.setToolTip("GPT 与语音设置" if not paused else self.cloud.get("reason","核对余额"))
         self.engine.setEnabled(not self.locked and not self.pending)
         self.speak.setVisible(not cloud)
-        self.input.setPlaceholderText("给 GPT 发消息" if cloud else "给 Halo 发消息")
+        self.input.setPlaceholderText("给 Halo 发消息")
         invalid=len(text)>limit
         generating=bool(self.writer.get("busy") or (self.pending and self.pending.mode in ("model","gpt")))
         current=(generating, bool(text and not invalid))
@@ -342,8 +365,8 @@ class ChatPage(QWidget):
             hint=f"这条消息有 {len(text)} 个字，请缩短到 {limit} 字以内。"
         elif self.temporary:
             hint="临时查询 · 仅在本机处理，不修改待办，不加入对话记录"
-        elif paused:
-            hint=self.cloud.get("reason") or "请在 GPT 与语音设置中重新核对余额。"
+        elif paused and text and not chat_command(text,cloud=True):
+            hint=self.cloud.get("reason") or "GPT 已暂停。"
         elif cloud and self.cloud.get("warning"):
             hint="本月预算已使用或预留 80% 以上。"
         elif cloud:
@@ -382,6 +405,7 @@ class ChatPage(QWidget):
     def append(self,turn):
         if not any(t is self.thread for t in self.threads) and turn.mode!="private":
             self.threads.insert(0,self.thread)
+        self.thread.stamp=datetime.now().strftime("%H:%M")
         self.thread.turns.append(turn)
         self.historyChanged.emit()
         self.render()
@@ -419,6 +443,8 @@ class ChatPage(QWidget):
         for t in self.thread.turns:
             self.last_message=Message(t,self)
             self.rows.addWidget(self.last_message)
+        if self.pending or self.thread.turns[-1].mode=="prompt":
+            appear(self.last_message)
         self.rows.addStretch()
         QTimer.singleShot(0,self,self.tail)
 
@@ -500,7 +526,7 @@ class ChatPage(QWidget):
         elif action in ("done","later"):
             self.api.act("life","task",dict(id=row["task"],version=row["version"],state=action),done)
         else:
-            self.api.act("attention","dismiss",dict(id=row["id"]),done)
+            self.api.act("attention","respond" if action=="talk" else "dismiss",dict(id=row["id"]),done)
 
     def review(self,turn,allow):
         if self.locked or self.pending or not turn.action: return
@@ -513,8 +539,8 @@ class ChatPage(QWidget):
         self.api.act("attention","resolve",dict(id=turn.action["id"],allow=allow),done)
 
     def submit_or_stop(self):
-        if self.writer.get("busy"):
-            self.api.act("gpt" if self.using_gpt else "writer","cancel")
+        if self.writer.get("busy") or (self.pending and self.pending.mode=="weather"):
+            self.api.act("gpt" if self.using_gpt or self.cloud_request else "writer","cancel")
         elif not self.pending:
             self.send()
 
@@ -541,14 +567,35 @@ class ChatPage(QWidget):
                       and not any(t["active"] for t in self.view.get("tasks",[])))
         local_action=(self.attention_ready and not self.temporary and
                       (assistant_command(q) or bool(self.thread.question) or missing_item))
-        command=local_action or chat_command(q,cloud=cloud)
+        command=bool(local_action or chat_command(q,cloud=cloud))
+        weather_args=dict(text=q,last=self.thread.weather_city,day=self.thread.weather_day,
+                          waiting=self.thread.weather_waiting,follow=self.thread.weather_follow)
+        try:
+            route=halo_core.call("route",**weather_args,command=command,cloud=cloud,
+                        direct=bool(local_action),private=self.temporary,demo=self.api.demo,
+                        available=bool(self.cloud.get("text_ready")))
+        except halo_core.CoreError as e:
+            if not self.api.demo and not self.temporary:
+                self.api.notice(str(e))
+                return
+            route={"mode":"task" if command else "model"}
+        route_mode=route["mode"]
+        if route_mode=="protected":
+            self.api.notice("这条消息可能含私人凭据，请先移除。")
+            return
+        weather=route_mode=="weather"
+        if weather and not self.api.state.get("attention",{}).get("options",{}).get("weather"):
+            self.api.go("attention")
+            self.api.notice("请先开启「在线天气」。")
+            return
+        command=route_mode in ("task","direct")
         if len(q)>(240 if command else 2048 if cloud else 160):
             self.controls()
             return
-        if cloud and not command and not self.cloud.get("text_ready"):
+        if route_mode=="paused":
             self.api.go("gpt")
             return
-        if not cloud and not command and not self.writer.get("available"):
+        if not cloud and not weather and not command and not self.writer.get("available"):
             self.api.notice("本地模型尚未就绪。可先试试「今天有什么安排？」。")
             return
         self.forget_temporary()
@@ -556,11 +603,11 @@ class ChatPage(QWidget):
             # Render the response outside the transcript; neither context nor history is used.
             mode="private"
         else:
-            mode="task" if command else "gpt" if cloud else "model"
+            mode="task" if command else route_mode
         if retry:
             self.thread.turns.pop()
         context=self.thread.context(cloud)
-        self.cloud_request=mode=="gpt"
+        self.cloud_request=mode in ("gpt","weather")
         turn=Turn(q,mode)
         if mode=="gpt" and self.shared:
             turn.action["shared"]=set(self.shared)
@@ -592,7 +639,18 @@ class ChatPage(QWidget):
                 self.accepted=True
                 self.collect()
 
-        if local_action:
+        self.thread.weather_waiting=False
+        self.thread.weather_follow=False
+        if weather:
+            plan=route["plan"]
+            self.thread.weather_day=plan.get("day",0)
+            self.thread.weather_city=plan.get("city","")
+            if "error" in plan:
+                self.thread.weather_waiting=plan.get("waiting",False)
+                self.finish(plan["error"])
+            else:
+                self.api.act("gpt","weather",weather_args,received)
+        elif local_action:
             data=dict(text=q)
             if self.thread.question and not assistant_command(q):
                 data["question"]=self.thread.question
@@ -608,6 +666,12 @@ class ChatPage(QWidget):
             data=dict(text=q)
             if (cloud or self.writer.get("supports_context")) and mode!="private" and context:
                 data["context"]=context
+            if cloud:
+                for t in reversed(self.thread.turns[:-1]):
+                    if t.mode=="prompt" and t.action.get("smart"):
+                        data["opener"]=t.action["id"]
+                        break
+                    if t.mode in ("model","gpt","call","gpt_voice","task","weather"):break
             self.api.act("gpt" if cloud else "writer","ask",data,received)
 
     def collect(self):
@@ -617,6 +681,11 @@ class ChatPage(QWidget):
                 self.finish("本次 GPT 回答已停止。",True)
             elif not job.get("busy"):
                 answer=job.get("text")
+                if self.pending.mode=="weather":
+                    self.pending.action["forecast"]=job.get("forecast","")
+                    self.pending.action["card"]=job.get("card")
+                    self.thread.weather_follow=bool(job.get("forecast"))
+                    self.thread.weather_waiting=bool(job.get("waiting_city"))
                 if job.get("review"):
                     self.pending.mode="proposal"
                     self.pending.action=job["review"].copy()
@@ -646,7 +715,7 @@ class ChatPage(QWidget):
         if turn.mode=="private":
             self.temporary=False
             if self.using_gpt:
-                self.writer=dict(available=self.cloud.get("text_ready"),busy=self.cloud.get("busy"))
+                self.writer=dict(available=self.cloud.get("text_ready"),busy=self.cloud.get("busy") and not self.cloud.get("assessing"))
             if self.isVisible():
                 self.temporary_result.setText(text)
                 self.temporary_result.show()
@@ -702,7 +771,9 @@ class ChatPage(QWidget):
             self.using_gpt=not self.api.demo and self.cloud.get("enabled") is True
             self.writer=state.get("writer",{})
             if self.using_gpt and not self.temporary:
-                self.writer=dict(available=self.cloud.get("text_ready"),busy=self.cloud.get("busy"))
+                self.writer=dict(available=self.cloud.get("text_ready"),busy=self.cloud.get("busy") and not self.cloud.get("assessing"))
+            if self.pending and self.pending.mode=="weather":
+                self.writer=dict(self.writer,busy=self.cloud.get("busy") and not self.cloud.get("assessing"))
             self.collect()
         self.bottom.setVisible(not locked)
         if changed or locked:

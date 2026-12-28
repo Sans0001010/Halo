@@ -7,7 +7,8 @@ import time
 from life import clean, key, need, SENSITIVE
 from reminder_rules import SECRET, REMEMBER, RECALL, create, summary
 
-DEFAULTS = dict(enabled=True, context=False, notifications=False, checkins=False, voice=False, tools=True)
+DEFAULTS = dict(enabled=True, context=False, notifications=False, checkins=False, voice=False, tools=True,
+                smart=False,weather=False,location=False)
 
 
 def data(d):

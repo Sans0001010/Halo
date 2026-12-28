@@ -80,30 +80,37 @@ class GPTPage(QWidget):
         form.addLayout(line((self.key, 1), self.save))
         self.replace = QCheckBox("确认替换这台电脑上已保存的密钥")
         form.addWidget(self.replace)
-        form.addWidget(label("由 Windows 加密保存在本机。保存时不联网，更换密钥后须重新核对余额。", "muted", wrap=True))
-        form.addSpacing(5)
-        self.billing = button("打开官方账单 ↗", self._billing, "inline")
+        self.billing = button("官方账单 ↗", self._billing, "inline")
         self.billing.setToolTip(BILLING)
-        form.addLayout(line(label("核对可用余额", "subtitle"), None, self.billing))
+        self.provider=button("启用 GPT",self._provider,"primary")
+        form.addLayout(line(self.billing,None,self.provider))
+        self.policy=label("使用项目密钥和本机月预算，不自动充值。", "muted",wrap=True)
+        form.addWidget(self.policy)
+        self.details=button("用量与数据范围",self._details,"inline")
+        self.details.setCheckable(True)
+        budget.addLayout(line(self.details,None))
+        self.terms=label("2026 年 12 月 $75，之后每月 $150。每轮文字和主动判断预留 $0.03，语音预留 $0.05。"
+                         "缺少回执时保留该笔预留并暂停。文字问答附上最近最多 3 轮 GPT 对话，语音可附上上一轮回复。", "muted",wrap=True)
+        budget.addWidget(self.terms)
+        self.advanced=QWidget()
+        advanced=layout(self.advanced,gap=8)
+        body.addWidget(self.advanced)
+        advanced.addLayout(line(label("手动核对余额", "subtitle"), None))
         self.amount = QLineEdit()
         self.amount.setAccessibleName("官方账户可用余额，美元")
         self.amount.setPlaceholderText("填入官方显示的可用余额")
         self.amount.setInputMethodHints(Qt.ImhFormattedNumbersOnly | Qt.ImhSensitiveData)
-        form.addLayout(line((self.amount, 1), label("USD", "subtitle")))
+        advanced.addLayout(line((self.amount, 1), label("USD", "subtitle")))
         self.invalid = label("请输入非负美元金额，最多 6 位小数。", "muted", wrap=True)
-        form.addWidget(self.invalid)
-        for text in (
-            "2026 年 12 月上限 $75，之后每个自然月 $150。确认有效 10 分钟，Halo 不会充值，无法核实时请切回本地。",
-            "启用后，文字问答将向 OpenAI 发送当前问题和最近最多 3 轮 GPT 问答。语音通话发送本轮声音和上一轮回复。",
-            "每轮文字预留 $0.03，语音预留 $0.05。按回执估算费用，释放未用预留。缺少回执时保留整笔预留并暂停。",
-        ):
-            form.addWidget(label(text, "muted", wrap=True))
+        advanced.addWidget(self.invalid)
+        advanced.addWidget(label("仅本次生效 10 分钟，过期后暂停。", "muted", wrap=True))
         self.confirmed = QCheckBox("已核对同一组织余额并关闭自动充值，\n确认 10 分钟内无到期或其他消费。")
         self.confirmed.setAccessibleName("已核对同一组织余额并关闭自动充值，确认 10 分钟内无到期或其他消费")
         self.confirmed.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.enable = button("启用 GPT", self._confirm, "primary")
         self.approval = line((self.confirmed, 1), self.enable)
-        form.addLayout(self.approval)
+        advanced.addLayout(self.approval)
+        self._details()
         body.addStretch()
 
         self.key.textChanged.connect(self._key_changed)
@@ -155,11 +162,28 @@ class GPTPage(QWidget):
         self.save.setEnabled(allowed and editing and (not stored or self.replace.isChecked()))
         self.local.setEnabled(allowed and self.view.get("enabled", False))
         self.billing.setEnabled(allowed)
+        self.provider.setEnabled(allowed and stored and not editing)
+        self.provider.setVisible(not self.view.get("provider") or not self.view.get("ready"))
+        self.provider.setText("恢复 GPT" if self.view.get("suspended") else "启用 GPT")
+        self.details.setEnabled(allowed)
         self.amount.setEnabled(allowed and stored and not editing)
         self.invalid.setVisible(bool(self.amount.text()) and amount is None)
         can_confirm = allowed and stored and not editing and amount is not None
         self.confirmed.setEnabled(can_confirm)
         self.enable.setEnabled(can_confirm and self.confirmed.isChecked())
+
+    def _provider(self):
+        if self.isVisible() and self.provider.isEnabled():
+            self._request("use_provider",{"confirmed":True})
+
+    def _details(self):
+        opened=self.details.isChecked()
+        self.terms.setVisible(opened)
+        self.breakdown.setVisible(opened)
+        self.advanced.setVisible(opened)
+        if not opened:
+            self.amount.clear()
+            self.confirmed.setChecked(False)
 
     def _billing(self):
         if self.isVisible() and self.billing.isEnabled():
@@ -206,8 +230,8 @@ class GPTPage(QWidget):
             if result is None or not self.view or not self.isVisible():
                 return
             if action == "save_key":
-                self.api.notice("密钥已保存。请核对同一组织的官方可用余额。")
-                self.amount.setFocus()
+                self.api.notice("密钥已保存。")
+                self.provider.setFocus()
             elif action == "confirm" and not self.view.get("ready"):
                 self.api.notice(self.view.get("reason") or "GPT 已暂停，请核对余额和本月额度。")
             else:
@@ -244,7 +268,7 @@ class GPTPage(QWidget):
         self.panel.show()
         self.active = bool(flags.get("active") or state.get("writer", {}).get("busy"))
         # Never retain chat transcripts or speech jobs in the settings page.
-        self.view = {k:data.get(k, False) for k in ("has_key", "busy", "enabled", "ready", "reason")}
+        self.view = {k:data.get(k, False) for k in ("has_key", "busy", "enabled", "ready", "reason","provider","suspended")}
         busy = self.active or data.get("busy")
         enabled = data["enabled"]
         self.local.setVisible(enabled)
@@ -254,13 +278,13 @@ class GPTPage(QWidget):
         if busy:
             detail = "请先结束当前通话或问答，再调整设置。"
         elif not enabled:
-            detail = "启用 GPT 前，请核对余额和发送范围。切回本地后保留密钥和费用记录。"
+            detail = "切回本地会保留项目密钥。"
         elif data["ready"] and data.get("voice_ready"):
-            detail = "文字和语音均可用。金额来自手动核对，以官方账单为准。"
+            detail = "GPT-5.4 mini  ·  Realtime"
         self.detail.setText(detail or "请核对账户状态。")
         limit = data["limit"]
         used = data["spent"] + data["reserved"]
-        self.ceiling.setText(f"{data['month']}   ·   预算剩余 {_usd(data['remaining'])} / {_usd(limit)}")
+        self.ceiling.setText(f"{data['month']}   ·   预算剩余 {_usd(data['remaining']//10000*10000 if data.get('remaining') is not None else None)} / {_usd(limit)}")
         if self.usage.property("warning") != data.get("warning", False):
             self.usage.setProperty("warning", data.get("warning", False))
             self.usage.style().unpolish(self.usage)
@@ -278,9 +302,11 @@ class GPTPage(QWidget):
         minutes, seconds = divmod(data["expires_in"], 60)
         self.balance_line.setText("账户可用余额未核对" if balance is None else
                                   f"手动核对后的可用上限 {_usd(balance)}    ·    {minutes:02}:{seconds:02} 后失效")
+        self.balance_line.setVisible(not data.get("provider") and bool(enabled))
+        self.policy.setVisible(not data.get("provider") or not enabled)
         stored = data["has_key"]
         self.key_state.setText("本机已保存" if stored else "尚未保存")
         self.key.setPlaceholderText("输入新密钥以替换" if stored else "粘贴 OpenAI API Key")
         self.save.setText("替换密钥" if stored else "保存密钥")
-        self.enable.setText("重新核对并启用" if enabled else "启用 GPT")
+        self.enable.setText("手动启用")
         self._controls()

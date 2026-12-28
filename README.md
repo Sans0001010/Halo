@@ -7,16 +7,16 @@
 
 ![晨光山谷](web/valley.svg)
 
-Halo 0.6 是一个本地开发版。[Windows 桌面应用](docs/windows-native.md) 使用 PySide6 和 Qt Widgets，[iPhone 随身端](ios/README.md) 使用 SwiftUI。两端的界面都由应用控件绘制。Python 主机在电脑上处理晨报、语音、音箱档案和授权。手机配对后可以遥控试听、调音、停止和保存，另行授权后可以共享普通待办。
+Halo 0.6 是一个本地开发版。[Windows 桌面应用](docs/windows-native.md) 采用 WinUI 3、Fluent 2 与 Rust 核心，扩展工具使用 Qt，[iPhone 随身端](ios/README.md) 使用 SwiftUI。两端的界面都由应用控件绘制。Python 主机在电脑上处理晨报、语音、音箱档案和授权。手机配对后可以遥控试听、调音、停止和保存，另行授权后可以共享普通待办。
 
 ## 从对话开始
 
-配置好本机运行环境后，双击 `Start.cmd` 或 `release\HaloAssistant\Halo.exe`。要先体验应用内提醒，可用 `Demo.cmd` 打开独立无声版，在对话里输入「十秒后提醒我喝水」。无需模型或云账户。
+配置好本机运行环境后，双击 `Start.cmd` 或 `release\HaloFluent\Halo.exe`。要先体验应用内提醒，可用 `Demo.cmd` 打开独立无声版，在对话里输入「十秒后提醒我喝水」。无需模型或云账户。
 
 - 输入「明天下午三点提醒我去拿快递」「每隔两个小时提醒我起来活动一下」或「记住我喜欢早上散步」。提醒卡片可直接完成、稍后或选择「今天别催」。[主动提醒与记忆](docs/attention.md)说明了追问、过期、记忆分享和遗忘规则。
-- 打开「设置与工具 → 主动提醒与记忆」，查看当前情境及投递记录。个人版可授权 Windows 静音通知和电脑使用状态。允许判断电脑状态后，还可开启语音提醒和日间问候。这四项默认关闭。语音提醒只使用已确认的音箱和通用短句。
+- 打开「设置 → 主动提醒与记忆」，查看当前情境及投递记录。个人版可授权 Windows 静音通知和电脑使用状态。允许判断电脑状态后，还可开启语音提醒和日间问候。这四项默认关闭。仅在已试听并保存的音箱档上外放。另行开启「由 GPT 决定时机与话题」后，可在关窗时判断是否发起问候。
 - 输入框留空时点「语音通话」，授权后按轮次交谈。回答时暂停收音，切到后台会结束。音箱未就绪时可只看字幕。语音通话只做问答。
-- 「设置与工具 → GPT 与语音」可启用 [OpenAI 文字问答和实时语音](docs/gpt.md)。付费调用需要手动核对余额。GPT 文字工具可提出建议，须在对话中另行确认。每条长期记忆默认仅保存在本机。
+- 「设置 → GPT 与语音」可启用 [OpenAI 文字问答和实时语音](docs/gpt.md)。可选择沿用平台额度控制和本机月度预算，或手动核对余额。GPT 文字工具可提出建议，须在对话中另行确认。每条长期记忆默认仅保存在本机。
 
 要试声音控制，点输入框左下角的加号，选「声音与手机」。关掉窗口后主机仍在托盘运行。如需停止提醒和主机，选择托盘的「停止并退出」。详见[使用和构建说明](docs/windows-native.md)。
 
@@ -30,7 +30,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -B -X utf8 house.py start --demo
 ```
 
-源码版直接启动 Qt 窗口。如需在本机生成 `Halo.exe`，请按[Windows 构建说明](docs/windows-native.md)使用 PyInstaller。打包后的客户端仍需要项目里的 Python 主机和本地运行环境。
+无声版使用 Qt。个人版先按[Windows 构建说明](docs/windows-native.md)编译 Rust 核心、WinUI 3 应用和 Qt 扩展工具。打包后的客户端仍需要项目里的 Python 主机和本地运行环境。
 
 | 操作 | 在配置好依赖的环境下使用 |
 |---|---|
@@ -55,7 +55,7 @@ python -m venv .venv
 - 电脑端可选 [Qwen3-0.6B](https://modelscope.cn/models/Qwen/Qwen3-0.6B) 和 PyTorch CPU。普通对话最多参考最近三轮问答，输出不执行操作。模型放在项目相邻的 `Halo-Models/qwen` 目录。`python tools/text_files.py` 默认只检查本地文件，明确需要获取公开数据后才使用 `--fetch-missing`，下载需要 requests 和约 1.52 GB 存储空间。
 - [十四个生活模块](docs/life.md) 支持单独暂停。私人记录和设置由当前 Windows 账户的 DPAPI 保护。数据保存在 `%LOCALAPPDATA%\Halo`。不应提交数据库、证书、音视频、真实账户或授权链接。
 - [起床观察和相机](docs/senses.md) 使用模拟事件与合成画面。真实健康账户、家庭摄像头、对外发信和生产更新未接入。[开放平台](docs/platform.md) 演练插件权限、预算和回滚。
-- [隔离测试](tests) 使用临时数据库与模拟设备。安装对应测试依赖后运行 `python -B -X utf8 -m unittest discover -s tests -v`。旧网页的兼容性测试需要 Playwright 和本机 Chrome、Edge 或 Chromium。启动 Qt 应用无需浏览器。模型缺失时部分用例会跳过。`python -B -X utf8 tools/soak.py` 加速回放合成的一天。
+- [隔离测试](tests) 使用临时数据库与模拟设备。安装对应测试依赖后运行 `python -B -X utf8 -m unittest discover -s tests -v`。旧网页的兼容性测试需要 Playwright 和本机 Chrome、Edge 或 Chromium。运行原生应用无需浏览器。模型缺失时部分用例会跳过。`python -B -X utf8 tools/soak.py` 加速回放合成的一天。
 
 ## 许可证
 

@@ -41,6 +41,7 @@ def main():
     parser=argparse.ArgumentParser(description="Halo Windows")
     parser.add_argument("--reminders",action="store_true")
     parser.add_argument("--gpt",action="store_true")
+    parser.add_argument("--panel",choices=("attention","gpt","listen","today","controls","memory","life","call"))
     parser.add_argument("--demo",action="store_true")
     parser.add_argument("--slot",default="primary")
     parser.add_argument("--attached",action="store_true",help="Connect to an existing host only.")
@@ -49,11 +50,11 @@ def main():
     app.setApplicationName("Halo")
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
-    channel="halo-assistant-"+hashlib.sha256((os.getenv("LOCALAPPDATA","")+str(args.demo)).encode()).hexdigest()[:24]
+    channel="halo-companion-"+hashlib.sha256((os.getenv("LOCALAPPDATA","")+str(args.demo)).encode()).hexdigest()[:24]
     other=QLocalSocket()
     other.connectToServer(channel)
     if other.waitForConnected(220):
-        other.write(b"reminders" if args.reminders else b"show")
+        other.write(b"reminders" if args.reminders else (args.panel or "show").encode())
         other.flush()
         other.waitForBytesWritten(150)
         other.disconnectFromServer()
@@ -64,13 +65,29 @@ def main():
     window=MainWindow(api)
     if args.gpt: window.go("gpt")
 
+    pending=[args.panel]
+    def panel(state):
+        if not state or not pending[0]: return
+        key,pending[0]=pending[0],None
+        if key=="call":
+            window.go("chat")
+            page=window.pages["chat"]
+            page.refresh(state)
+            page.start_call()
+        elif key in ("attention","gpt","listen","today","controls","memory","life"):
+            window.go(key)
+    api.updated.connect(panel)
+
     def raise_it():
         client=listener.nextPendingConnection()
         if client:
             if not client.bytesAvailable():
                 client.waitForReadyRead(180)
-            if bytes(client.readAll())==b"reminders":
+            command=bytes(client.readAll()).decode("ascii",errors="ignore")
+            if command=="reminders":
                 window.open_reminders()
+            elif command!="show":
+                pending[0]=command
             client.disconnectFromServer()
             client.deleteLater()
         if window.isMinimized():window.showNormal()

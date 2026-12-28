@@ -43,6 +43,8 @@ def _label(d, row):
 
 class Attention(OwnerActions):
     def __init__(self, host):
+        from companion import Companion
+        self.companion=Companion(self)
         self.host = host
         self.life = host.life
         self.reset_owner()
@@ -76,6 +78,7 @@ class Attention(OwnerActions):
         self.game_ended = 0
 
     def revoke(self):
+        self.companion.opener=None
         self.reset_owner()
         self.reset_context()
         self.delivery_session = key()
@@ -308,6 +311,8 @@ class Attention(OwnerActions):
         h, s = self.host, self.host.sound
         idx = 0 if datetime.fromtimestamp(now).hour<12 else 1 if datetime.fromtimestamp(now).hour<18 else 2
         sentence = VOICE if row["kind"] == "task" else PROMPTS[idx][1]
+        if row.get("smart"):
+            sentence="有条新消息，方便的时候看看吧。" if row.get("shared") else row["text"]
         try:
             if h.active() and self._may_speak(now):
                 uid = row["id"]
@@ -348,6 +353,7 @@ class Attention(OwnerActions):
                 self.reset_context()
                 self.pending_notice = False
                 return
+            self.companion.prune(now)
             self._context(now)
             self._finish_audio(now)
             current = self.life._state
@@ -368,8 +374,12 @@ class Attention(OwnerActions):
             a = data(d)
             self._prune(d,a,now)
             row = self._next_task(d,a,now,blocked)
+            pending=None
             if not row and check and not blocked and now-self.last_alert > 300:
-                row = self._checkin(d,a,now)
+                if self.options["smart"]:
+                    pending=self.companion.propose(d,a,now)
+                elif not h.cloud.budget.view().get("enabled"):
+                    row = self._checkin(d,a,now)
             speak = False
             if row:
                 speak = now-self.last_alert>=60 and self._may_speak(now)
@@ -378,7 +388,9 @@ class Attention(OwnerActions):
                 self.pending_notice = self.pending_notice or row["notice"]=="pending"
             if d != current:
                 self.life._commit(d)
-            if row and speak:
+            if pending:
+                self.companion.begin(pending)
+            elif row and speak:
                 self._play(row,now)
 
     def take_notice(self):
@@ -465,7 +477,7 @@ class Attention(OwnerActions):
             if not opt["enabled"]:
                 state = "已暂停主动联系"
             inbox = [dict(id=r["id"],at=r["at"],text=_label(d,r),seen=r["seen"],task=r["task"],
-                          version=r["version"],kind=r["kind"]) for r in a["deliveries"] if _valid(d,r,now)]
+                          version=r["version"],kind=r["kind"],smart=r.get("smart",False)) for r in a["deliveries"] if _valid(d,r,now)]
             if self.life._muted(d, now) or not opt["enabled"]:
                 inbox = []
             reason = self.reason
@@ -473,6 +485,8 @@ class Attention(OwnerActions):
                 reason = "今天别催已开启。可在聊天里输入「恢复提醒」，或等明天自动恢复。"
             elif d["busy"]:
                 reason = "当前已设为忙碌，普通提醒稍后再检查。"
+            elif opt["smart"] and opt["checkins"] and opt["enabled"] and not self._busy(now) and self.companion.last_result:
+                reason=self.companion.last_result
             return dict(options=opt,situation=state,reason=reason,speaker=self._speaker(audio),
                         log=deepcopy(a["log"][:10]),memories=deepcopy(a["memories"][::-1]),
                         inbox=inbox, supports=True)
@@ -490,8 +504,16 @@ class Attention(OwnerActions):
                 need(set(p)=={"key","value"} and type(p["key"]) is str and p["key"] in DEFAULTS
                      and type(p["value"]) is bool)
                 k, value = p["key"], p["value"]
-                need(not h.demo or k not in ("voice","notifications","context","checkins") or not value,
+                need(not h.demo or k not in ("voice","notifications","context","checkins","smart","weather","location") or not value,
                      "无声演示不启用主动外放或系统通知。")
+                if value and k=="smart":
+                    need(opt["context"] and opt["checkins"],"请先开启电脑使用状态和日间问候。")
+                if value and k=="location":
+                    need(opt.get("weather"),"请先开启在线天气。")
+                if not value and k=="weather":
+                    opt["location"]=False
+                if not value and k in ("context","checkins"):
+                    opt["smart"]=False
                 if value and k in ("voice","checkins"):
                     need(opt["context"],"请先开启本机状态判断。")
                 if k=="context" and not value:
@@ -508,6 +530,14 @@ class Attention(OwnerActions):
                             r["notice"]="off"
                 if k=="tools" and not value:
                     self.review = None
+                if not value and k in ("smart","enabled","tools","context","checkins"):
+                    self.companion.opener=None
+                    self.companion.last_result=""
+                if not value and h.cloud.running:
+                    work=h.cloud.running[0]
+                    if ((k in ("smart","context","enabled","checkins","tools") and work.get("decision")) or
+                            (k in ("weather","location") and work.get("weather"))):
+                        h.cloud.stop()
                 opt[k] = value
                 result["reply"] = "已保存。"
             elif action=="test_notice" and not p:
@@ -523,20 +553,24 @@ class Attention(OwnerActions):
                 result = self.edit_memory(action,p,a)
                 if action=="forget" or (action=="share" and p.get("enabled") is False):
                     h.cloud.stop(clear=True)
+                    self.companion.opener=None
                     self.review = None
             elif action=="say":
                 result = self.say(p,d,a,now)
+                self.companion.activity(a=a)
                 self.last_input = now
             elif action=="resolve":
                 result = self.resolve(p,d,a,now)
-            elif action in ("seen","dismiss") and set(p)=={"id"}:
+            elif action in ("seen","dismiss","respond") and set(p)=={"id"}:
                 item = next((r for r in a["deliveries"] if r["id"]==p["id"] and _valid(d,r,now)),None)
                 need(item,"这次提醒已结束。")
                 if not item["seen"]:
                     item["seen"] = True
                     self._delivered(d,item,now)
                     _log(a,now,"提醒已在前台显示。")
-                if action=="dismiss":
+                if action in ("dismiss","respond"):
+                    if item.get("smart"):
+                        self.companion.activity("reply" if action=="respond" else "decline",a=a)
                     item["dismissed"] = True
                 self.last_input = now
             else:

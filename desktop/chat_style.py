@@ -1,5 +1,7 @@
 """Small vector controls for the native conversation view."""
-from PySide6.QtCore import Qt, QSize, QRectF, QPointF
+from PySide6.QtCore import Qt, QSize, QRectF, QPointF, QTimer, QElapsedTimer
+from .motion import enabled
+import math
 from PySide6.QtGui import QIcon, QPainter, QPen, QPixmap, QColor, QConicalGradient
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
@@ -62,12 +64,37 @@ class HaloMark(QWidget):
         super().__init__()
         self.setFixedSize(size,size)
         self.setAccessibleName("Halo")
+        self.clock=QElapsedTimer()
+        self.live=False
+        self.timer=QTimer(self)
+        self.timer.timeout.connect(self.update)
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if self.width()>40 and enabled():
+            self.clock.start()
+            self.timer.start(42)
+
+    def hideEvent(self,event):
+        self.timer.stop()
+        super().hideEvent(event)
 
     def paintEvent(self, event):
         p=QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.translate(self.width()/2,self.height()/2)
         p.scale(self.width()/80,self.height()/80)
+        if self.timer.isActive():
+            sec=self.clock.elapsed()/1000
+            if self.width()<100:
+                progress=min(1,sec/.7)
+                p.rotate(-16*(1-progress)**3)
+                scale=1-.12*(1-progress)**3
+                if progress>=1:self.timer.stop()
+            else:
+                p.rotate(sec*10)
+                scale=.93+(.065 if self.live else .025)*math.sin(sec*(5.8 if self.live else 2))
+            p.scale(scale,scale)
         gradient=QConicalGradient(QPointF(0,0),30)
         for pos,tone in ((0,"#17171b"),(.33,"#656679"),(.66,"#121216"),(.84,"#444553"),(1,"#17171b")):
             gradient.setColorAt(pos,QColor(tone))
@@ -80,14 +107,14 @@ class HaloMark(QWidget):
 
 CHAT_QSS = """
 QWidget#desk,QMainWindow{background:#ffffff}
-QWidget#side{background:#f8f8fa;border-right:1px solid #ededf0}
-QLabel#brand{font:600 20px 'Segoe UI';color:#18181a}
+QWidget#side{background:#f7f7f8;border-right:1px solid #eeeeef}
+QLabel#brand{font:600 18px 'Segoe UI';color:#18181a}
 QLabel#bar{font-size:17px;font-weight:600;color:#1b1b1e}
-QLabel#question{font-size:27px;font-weight:600;color:#1b1b1d}
+QLabel#question{font-size:26px;font-weight:600;color:#1b1b1d}
 QLabel#userMessage{background:#f3f3f5;color:#19191c;font-size:16px;padding:9px 15px;border-radius:19px}
 QLabel#botMessage{background:transparent;color:#202024;font-size:16px;padding:1px 0}
 QLabel#quiet{color:#71717a;font-size:13px}
-QFrame#composer{background:white;border:1px solid #dedee3;border-radius:22px}
+QFrame#composer{background:white;border:1px solid #dadade;border-radius:20px}
 QFrame#composer[focus="true"]{border:1px solid #c7c7ce}
 QPlainTextEdit#entry,QPlainTextEdit#entry:focus{background:transparent;border:none;padding:0;font-size:16px;
     color:#202024;selection-background-color:#d8e5fe;selection-color:#17171a}
@@ -99,7 +126,7 @@ QPushButton#ghost{border-radius:18px;background:#f3f3f5}
 QPushButton#tool:hover,QPushButton#ghost:hover,QPushButton#mini:hover{background:#ececf0}
 QPushButton#tool:pressed,QPushButton#ghost:pressed,QPushButton#mini:pressed{background:#e1e1e5}
 QPushButton#tool:focus,QPushButton#mini:focus,QPushButton#ghost:focus{border:1px solid #aaaaaf}
-QPushButton#call{color:white;background:#1c1c1e;border-radius:18px;font-size:13px;padding:0px 13px;min-height:34px;}
+QPushButton#call{color:white;background:#1c1c1e;border-radius:18px;font-size:13px;padding:0;min-height:34px;}
 QPushButton#call:hover{background:#39393d}
 QPushButton#call:disabled{background:#e4e4e8;color:#66666d}
 QPushButton#send{min-height:36px;border-radius:18px;background:#1c1c1e}

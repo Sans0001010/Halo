@@ -21,6 +21,7 @@ from host import Host
 
 @unittest.skipUnless(sys.platform == "win32", "Windows DPAPI fixture")
 class OrganizerTests(unittest.TestCase):
+    demo=True
     @classmethod
     def setUpClass(cls):
         with patch.dict(os.environ, QT_QPA_PLATFORM="offscreen"):

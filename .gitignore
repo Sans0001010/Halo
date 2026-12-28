@@ -46,5 +46,9 @@ release/
 *.xcconfig
 xcuserdata/
 DerivedData/
+/crates/halo-core/target/
+/windows/Halo/bin/
+/windows/Halo/obj/
+/windows/Halo/.vs/
 build/
 .DS_Store

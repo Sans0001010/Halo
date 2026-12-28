@@ -7,12 +7,15 @@ from .theme import button, card, erase, label, layout, line, scroll
 
 
 _OPTIONS = {
-    "enabled": ("主动联系", "总开关控制主动提醒和问候。关闭后仍可手动查看待办。"),
-    "notifications": ("Windows 静音通知", "只显示通用提示。点击通知回到 Halo 查看，系统勿扰设置可能阻止显示。"),
-    "context": ("电脑使用状态", "在本机读取前台应用名称、全屏状态和距上次输入的时间。不读取屏幕或按键内容。"),
-    "voice": ("语音提醒", "仅 08:00 至 23:00、判断你在电脑前且已确认音箱时播放通用短句。不会修改系统音量或解除静音。"),
-    "checkins": ("日间问候", "需先允许判断电脑状态。在本机结合当前状态和目标发起话题，每天最多 2 次。"),
-    "tools": ("GPT 文字工具", "仅在你发送 GPT 文字时附上可用工具名。写入前另行确认，不会在后台自动调用云端。"),
+    "enabled": ("主动联系", "关闭后仍可查看待办。"),
+    "notifications": ("Windows 通知", "静音显示，不带任务正文。"),
+    "voice": ("语音提醒", "仅在白天使用你已试听并保存的音箱。"),
+    "context": ("电脑使用状态", "判断应用类别、全屏和空闲时长，不读取屏幕或按键。"),
+    "checkins": ("日间问候", "每天最多两次，忙碌时暂缓。"),
+    "smart": ("让 GPT 决定何时聊天", "关窗后也可判断。仅使用概括状态、互动统计和允许分享的记忆。"),
+    "tools": ("GPT 工具与记忆", "待办和记忆的操作建议需要你确认。"),
+    "weather": ("在线天气", "查询时向 Open-Meteo 提供城市或粗略坐标。"),
+    "location": ("使用 Windows 定位", "仅在问天气且未指定城市时读取，精度约 10 公里。"),
 }
 
 
@@ -113,22 +116,30 @@ class SettingsPage(QWidget):
         self.demo_note = _text("无声演示不读取电脑状态，不启用系统通知、语音提醒、日间问候或记忆分享。")
         header.addWidget(self.demo_note)
 
-        grants = card(column, "授权范围")
+        grants = card(column, "联系偏好")
         grants.setSpacing(10)
         for key in tuple(_OPTIONS)[1:]:
+            if key=="tools":
+                grants=card(column,"数据与服务")
             self._option(grants, key)
         delivery = card(column)
-        self.test_notice = button("测试静音通知", self._test_notice, "inline")
-        delivery.addLayout(line(label("最近投递", "title"), None, self.test_notice))
+        self.test_notice = button("测试通知", self._test_notice, "inline")
+        self.history = button("联系记录",self._history,"inline")
+        self.history.setCheckable(True)
+        delivery.addLayout(line(self.history,None,self.test_notice))
         self.log = _text()
+        self.log.hide()
         delivery.addWidget(self.log)
         memory = card(column, "长期记忆")
-        memory.addWidget(_text("在对话中说「记住我喜欢……」即可添加。每条默认仅保存在本机，分享前会单独向你确认。"))
+        memory.addWidget(_text("在聊天里说「记住……」即可添加，默认仅在本机保存。"))
         self.rows = layout(gap=12)
         memory.addLayout(self.rows)
         column.addStretch()
         self.panel.hide()
         self._controls()
+
+    def _history(self):
+        self.log.setVisible(self.history.isChecked())
 
     def _option(self, parent, key):
         name, detail = _OPTIONS[key]
@@ -162,8 +173,12 @@ class SettingsPage(QWidget):
             selected = self.options.get(key, False)
             toggle.setChecked(selected)
             reason = ""
-            if self.demo and key in ("notifications", "context", "voice", "checkins"):
+            if self.demo and key in ("notifications", "context", "voice", "checkins","smart","weather","location"):
                 reason = "演示模式下不可用。"
+            elif key=="smart" and not selected and not self.options.get("checkins"):
+                reason="请先开启日间问候。"
+            elif key=="location" and not selected and not self.options.get("weather"):
+                reason="请先开启在线天气。"
             elif key in ("voice", "checkins") and not selected:
                 if not self.options.get("context"):
                     reason = "请先授权电脑使用状态。"
@@ -207,6 +222,14 @@ class SettingsPage(QWidget):
         control = self.toggles[key]
         control.setChecked(self.options.get(key, False))
         if control.isEnabled() and self._allowed():
+            if checked and key=="smart":
+                from PySide6.QtWidgets import QMessageBox
+                ok=QMessageBox.question(self,"开启 GPT 主动聊天？",
+                    "关窗后也可向 OpenAI 发送时段、前台类别、空闲程度、近 14 天互动统计、近期话题类别和已分享的记忆。"
+                    "不附带原始聊天、窗口标题、位置或待办。每天最多判断 12 次，每次预留 $0.03，计入月预算。",
+                    QMessageBox.Yes|QMessageBox.No,QMessageBox.No)
+                if ok!=QMessageBox.Yes or not self._allowed():
+                    return
             self._send("set", {"key":key, "value":checked})
 
     def _test_notice(self):
@@ -235,7 +258,7 @@ class SettingsPage(QWidget):
         if row["shared"]:
             self._send("share", dict(id=row["id"], version=row["version"], enabled=False))
         else:
-            self._review(row, "确认后，今后的 GPT 问答可将这条内容发送给 OpenAI 辅助回答。"
+            self._review(row, "确认后，GPT 文字问答和已开启的主动判断可以把这条内容发送给 OpenAI。"
                          "你可以随时停止分享，已发送的内容无法通过此开关撤回。")
 
     def _preview(self, row):
@@ -308,9 +331,9 @@ class SettingsPage(QWidget):
         self.guard.hide()
         self.panel.show()
         self.demo_note.setVisible(self.demo)
-        self.situation.setText("当前情境    " + (info.get("situation") or "尚未判断"))
+        self.situation.setText( (info.get("situation") or "尚未判断"))
         self.reason.setText(info.get("reason") or "暂无情境信息。")
-        self.speaker.setVisible(not self.demo)
+        self.speaker.setVisible(not self.demo and self.options.get("voice",False) and bool(self.output_reason))
         if not self.options.get("context"):
             self.speaker.setText("启用语音提醒和日间问候前，请先授权电脑使用状态。")
         else:

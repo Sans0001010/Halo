@@ -123,7 +123,7 @@ class LifePage(ModulePage):
         if self.signature == revision:
             return
         self.signature = revision
-        if self.active == "work":
+        if self.active == "work" and self.api.demo:
             self.build_desk(self.view["virtual"])
         clear(self.recent)
         matched = self.active == "info" and bool(self.hits)
@@ -146,7 +146,8 @@ class LifePage(ModulePage):
         if paused:
             self.main.addWidget(label("已暂停并隐藏相关记录，不会再发出该模块的提醒。"))
             return
-        self.main.addWidget(label(module["intro"] + "   ·   " + module["status"]))
+        if self.api.demo:
+            self.main.addWidget(label(module["intro"] + "   ·   " + module["status"]))
         self.form = object()
         self.note = entry("输入资料摘记" if key == "info" else module["example"], 100 if key == "agenda" else 240)
         self.source = entry(module["example"], 120)
@@ -249,8 +250,10 @@ class MemoryPage(ModulePage):
         heading.addWidget(self.search)
         heading.addLayout(row((self.module, 1), (self.day, 1), button("重置", self.reset_filters)))
         self.export_button = button("导出所选范围", self.export)
-        heading.addWidget(Tiles([button("新增遗忘演练样本", self.sample),
-                                 self.export_button], 170, 2))
+        if api.demo:
+            heading.addWidget(Tiles([button("新增遗忘演练样本", self.sample), self.export_button], 170, 2))
+        else:
+            heading.addWidget(self.export_button)
         self.results = QVBoxLayout()
         self.body.addLayout(self.results)
         self.names = {}

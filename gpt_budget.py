@@ -60,6 +60,8 @@ def _unconfirmed(data):
     pending = data["pending"]
     data["periods"][pending["month"]]["uncertain"][pending["kind"]] += pending["maximum"]
     data["pending"] = data["witness"] = None
+    if data.get("provider"):
+        data["suspended"] = True
 
 
 def _unavailable(reason):
@@ -133,15 +135,20 @@ class Budget:
                 reason = "当前使用本地模式。"
             elif data["pending"]:
                 reason = "上一笔费用仍在核对，暂不接受新请求。"
-            elif not data["credential"] or not witness:
-                reason = "请在设置中重新核对官方可用余额。"
+            elif not data["credential"]:
+                reason = "请先保存项目密钥。"
+            elif data.get("suspended"):
+                reason = "上次请求未取得完整回执，请核对账单后恢复。"
+            elif not witness and not data.get("provider"):
+                reason = "请在设置中启用 GPT。"
             elif not remaining:
                 reason = "本月额度已用尽或已预留。"
-            elif not balance:
+            elif not data.get("provider") and not balance:
                 reason = "已核对的可用余额不足，不会自动充值。"
             elif closing_month:
                 reason = "即将跨月，请在下月重新核对余额。"
-        return dict(enabled=data["enabled"], has_key=bool(data["credential"]), ready=not reason,
+        return dict(enabled=data["enabled"], provider=bool(data.get("provider")),
+                    suspended=bool(data.get("suspended")), has_key=bool(data["credential"]), ready=not reason,
                     reason=reason, month=month, limit=limit, spent=spent, reserved=reserved,
                     remaining=remaining, balance=balance, expires_in=witness["expires"]-stamp if witness else 0,
                     uncertain=uncertain, by_kind=period["spent"].copy(),
@@ -210,9 +217,21 @@ class Budget:
                 raise _Blocked("请先结束本次请求并核实费用，再更换密钥。")
             # Nested protection keeps the secret encrypted even in a decoded snapshot.
             data["credential"] = protect(key.encode("ascii")).hex()
+            if data.get("provider"):
+                data.update(provider=False,enabled=False,suspended=False)
             data["witness"] = None
 
         self._run(save, create=True)
+
+    def use_provider(self):
+        """Use the issuer's credit controls plus Halo's existing monthly ceiling."""
+        def enable(data, timing):
+            if timing[2]:
+                raise _Blocked(timing[2])
+            if not data["credential"] or data["pending"]:
+                raise _Blocked("需要已保存的密钥并且没有正在核对的请求。")
+            data.update(enabled=True,provider=True,witness=None,suspended=False)
+        self._run(enable)
 
     def confirm(self, balance, *, confirmed=False):
         if confirmed is not True or not _amount(balance):
@@ -226,7 +245,7 @@ class Budget:
                 raise _Blocked("请先保存项目密钥。")
             if data["pending"]:
                 raise _Blocked("请等待上一笔费用核对完成。")
-            data["enabled"] = True
+            data.update(enabled=True,provider=False,suspended=False)
             data["witness"] = dict(session=self._session, balance=balance, expires=stamp+WITNESS_SECONDS)
 
         self._run(confirm_balance)
@@ -253,7 +272,7 @@ class Budget:
                 raise _Blocked(state["reason"])
             if maximum > state["remaining"]:
                 raise _Blocked("本次费用上界超出本月剩余额度。")
-            if maximum > state["balance"]:
+            if not state["provider"] and maximum > state["balance"]:
                 raise _Blocked("本次费用上界超出已核对的可用余额。")
             identifier = secrets.token_hex(16)
             key = protect(bytes.fromhex(data["credential"]), read=True).decode("ascii")
@@ -278,6 +297,7 @@ class Budget:
             data["pending"] = None
             if actual > pending["maximum"]:
                 data["witness"] = None
+                data["suspended"] = True
                 raise _Blocked("回执超出预留，已按实际金额记账并暂停。")
             if data["witness"]:
                 data["witness"]["balance"] = max(0, data["witness"]["balance"] - actual)

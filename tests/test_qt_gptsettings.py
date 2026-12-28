@@ -78,7 +78,7 @@ class GPTSettingsTests(unittest.TestCase):
 
     def act(self, area, action, data, done):
         self.assertEqual(area, "gpt")
-        self.assertIn(action, ("save_key", "confirm", "close"))
+        self.assertIn(action, ("save_key", "confirm", "close","use_provider"))
         self.calls.append((action, data))
         h = self.host
         state = h.handle(True, "POST", "/v1/work/gpt", h.desktop, {"action":action, "data":data},
@@ -98,6 +98,19 @@ class GPTSettingsTests(unittest.TestCase):
         self.page.key.setText(self.fake)
         self.click(self.page.save)
         self.assertTrue(self.state["gpt"]["has_key"])
+        if not self.page.details.isChecked():
+            self.page.details.click()
+
+    def test_provider_control_does_not_require_a_balance(self):
+        p=self.page
+        self.assertFalse(p.amount.isVisible())
+        p.key.setText(self.fake)
+        self.click(p.save)
+        self.click(p.provider)
+        self.assertTrue(self.state["gpt"]["provider"])
+        self.assertTrue(self.state["gpt"]["text_ready"])
+        self.assertFalse(p.amount.isVisible() or p.balance_line.isVisible())
+        self.assertEqual(self.routes,["chat"])
 
     def test_sealed_save_explicit_dollar_balance_and_switch_back(self):
         p = self.page
