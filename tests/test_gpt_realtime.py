@@ -110,6 +110,31 @@ class RealtimeTests(unittest.TestCase):
     def execute(self, pcm=PCM, context=None):
         return self.turn.run(KEY, pcm, self.audio.append, on_text=self.text.append, context=context)
 
+    def cancel_midstream(self):
+        recv = self.ws.recv
+        def interrupt():
+            if self.ws.events[0]["type"] == "response.output_audio.delta":
+                self.turn.interrupt()
+            return recv()
+        self.ws.recv = interrupt
+        self.ws.events[-1]["response"]["status"] = "cancelled"
+
+    def test_interrupt_once_and_reconcile_usage_even_with_late_audio(self):
+        self.cancel_midstream()
+        result = self.execute()
+        self.assertTrue(result["interrupted"])
+        self.assertEqual(result["text"], "")
+        self.assertEqual(result["cost_micros"], g._meter(USAGE)[1])
+        self.assertFalse(self.audio)
+        self.assertEqual([e for e in self.ws.sent if e["type"] == "response.cancel"],
+                         [{"type": "response.cancel", "response_id": "r1"}])
+
+    def test_interrupt_does_not_make_absent_receipt_free(self):
+        self.cancel_midstream()
+        del self.ws.events[-1]["response"]["usage"]
+        with self.assertRaises(g.RealtimeError):
+            self.execute()
+
     def test_single_manual_response_history_and_usage(self):
         self.ws.events.insert(1, {"type": "conversation.created"})
         self.ws.events.insert(5, {"type": "conversation.item.created"})

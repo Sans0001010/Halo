@@ -36,7 +36,8 @@ public sealed partial class MainWindow{
         var actions=Row();actions.Children.Add(preview);actions.Children.Add(stop);actions.Children.Add(save);Add(actions);
         var note=Sub("",13);Add(note);
         var morning=Btn("设为晨报默认档",async ()=>await Act("audio","default",new{profile}));Add(morning);
-        Link("\uE8EA","手机配对、音色与音量上限",()=>Aux("listen"));
+        Link("\uE8EA","手机配对");
+        Link("\uE767","音色与音量上限");
         bool syncing=false,changing=false;int serial=0;
         updateModal=()=>{
             var now=state["audio"];var playback=now?["playback"];

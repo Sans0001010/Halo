@@ -141,9 +141,8 @@ class FakeShell:
 class NativeWindowTests(unittest.TestCase):
     """Exercise ABI, temporary message-only window and icon lifetime on Windows."""
     def setUp(self):
-        from PySide6.QtGui import QImage
-        self.image = QImage(16, 16, QImage.Format.Format_ARGB32)
-        self.image.fill(0)
+        from tray import ShellImage
+        self.image = ShellImage()
         self.user, _ = a._notice_api()
         post = a._bind(self.user, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
         self.shell = FakeShell(post)

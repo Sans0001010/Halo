@@ -19,7 +19,19 @@ using Path=System.IO.Path;
 namespace Halo;
 public sealed partial class MainWindow : Window {
     const Visibility Show=Visibility.Visible, Hide=Visibility.Collapsed;
-    const string Channel=@"Local\Halo.Fluent.2";
+    static bool Demo=>Environment.GetCommandLineArgs().Contains("--demo");
+    static readonly string[] Panels={"attention","gpt","listen","today","controls","memory","life","call"};
+    static readonly Dictionary<string,EventWaitHandle> panelSignals=new();
+    void OpenPanel(string id){
+        if(id=="call"){_=CallDialog();return;}
+        OpenPage(id switch{
+            "attention"=>"主动提醒与记忆", "gpt"=>Demo?"演示中心":"GPT 与语音",
+            "listen" or "controls"=>"声音与手机", "today"=>"待办", "memory"=>"私人时间线",
+            "life"=>"生活与成长", _=>"设置"});
+    }
+    static bool WantsPair=>Environment.GetCommandLineArgs().Contains("--pair");
+    static readonly string Channel=@"Local\Halo.Duplex.3"+(Demo?".demo":"");
+    static EventWaitHandle? pairSignal=null;
     static EventWaitHandle? wake=null, reminderSignal=null;
     static bool WantsInbox=>Environment.GetCommandLineArgs().Contains("--reminders");
     #if !PROOF
@@ -32,8 +44,12 @@ public sealed partial class MainWindow : Window {
 #else
         wake=new EventWaitHandle(false,EventResetMode.AutoReset,Channel+".wake");
         reminderSignal=new EventWaitHandle(false,EventResetMode.AutoReset,Channel+".inbox");
+        pairSignal=new EventWaitHandle(false,EventResetMode.AutoReset,Channel+".pair");
+        foreach(var id in Panels)panelSignals[id]=new EventWaitHandle(false,EventResetMode.AutoReset,Channel+"."+id);
         instance=new Mutex(true,Channel,out bool first);
-        if(!first){if(WantsInbox)reminderSignal.Set();wake.Set();}
+        if(!first){
+            foreach(var id in Panels)if(Environment.GetCommandLineArgs().Contains("--panel="+id))panelSignals[id].Set();
+            if(WantsPair)pairSignal.Set();if(WantsInbox)reminderSignal.Set();wake.Set();}
         return first;
 #endif
     }
@@ -69,7 +85,8 @@ public sealed partial class MainWindow : Window {
         InitializeComponent();
         ExtendsContentIntoTitleBar=true;
         SetTitleBar(Drag);
-        Title="Halo";
+        Title=Demo?"Halo · 无声演示":"Halo";
+        if(Demo)BrandText.Text=Title;
         var work=DisplayArea.GetFromWindowId(AppWindow.Id,DisplayAreaFallback.Primary).WorkArea;
         int width=Math.Min(1120,work.Width-16),height=Math.Min(780,work.Height-20);
         AppWindow.MoveAndResize(new RectInt32(work.X+(work.Width-width)/2,work.Y+(work.Height-height)/2,width,height));
@@ -104,6 +121,8 @@ public sealed partial class MainWindow : Window {
         if(wake!=null)activation=ThreadPool.RegisterWaitForSingleObject(wake,(_,_)=>DispatcherQueue.TryEnqueue(()=>{
             if(AppWindow.Presenter is OverlappedPresenter p && p.State==OverlappedPresenterState.Minimized)p.Restore();
             Activate();InputFocus();
+            foreach(var id in Panels)if(panelSignals[id].WaitOne(0))OpenPanel(id);
+            if(pairSignal?.WaitOne(0)==true)OpenPage("手机配对");
             if(reminderSignal?.WaitOne(0)==true)OpenInbox();
         }),null,-1,false);
         Activated+=(_,e)=>{
@@ -119,7 +138,7 @@ public sealed partial class MainWindow : Window {
 #else
             try{
                 if(!Environment.GetCommandLineArgs().Contains("--attached") && File.Exists(Path.Combine(Core.Project,"house.py")))
-                    Core.Start("pythonw.exe","-B","-X","utf8",Path.Combine(Core.Project,"house.py"),"start","--quiet");
+                    Core.Start("pythonw.exe",new[]{"-B","-X","utf8",Path.Combine(Core.Project,"house.py"),"start","--quiet"}.Concat(Demo?new[]{"--demo"}:Array.Empty<string>()).ToArray());
             } catch {GuardText.Text="主机未启动，请检查 Python 环境。";}
             await Poll();timer.Start();
 #endif
@@ -204,12 +223,14 @@ public sealed partial class MainWindow : Window {
         var sharing=Shared();
         foreach(var t in threads.SelectMany(t=>t.Turns))
             if(t.Mode=="gpt"&&!t.Shared.IsSubsetOf(sharing)) t.Mode="revoked";
-        Engine.Text=Cloud?"GPT":"本机";
+        Engine.Text=Demo?"无声演示":Cloud?"GPT":"本机";
         int n=d.Rows("tasks").Count();Count.Text=n>0?n.ToString():"";
         StopAudio.Visibility=Playing?Show:Hide;
         if(first){Render();Enter(Welcome,12);Breathe();InputFocus();}
         Collect();SyncInbox();updateModal?.Invoke();Controls();
+        if(first)foreach(var id in Panels)if(Environment.GetCommandLineArgs().Contains("--panel="+id))OpenPanel(id);
         if(first&&WantsInbox)OpenInbox();
+        if(first&&WantsPair)OpenPage("手机配对");
     }
     async void OpenInbox(){
         if(!Active||pending!=null||modal!=null)return;

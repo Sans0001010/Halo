@@ -20,7 +20,7 @@
         <Grid x:Name="Drag" Background="Transparent">
             <StackPanel Orientation="Horizontal" Spacing="10" Margin="56,0,0,0" VerticalAlignment="Center">
                 <Canvas x:Name="Brand" Width="24" Height="24"/>
-                <TextBlock Text="Halo" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock x:Name="BrandText" Text="Halo" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
             </StackPanel>
         </Grid>
         <Button Click="ToggleSide" Margin="10,0,0,0" Style="{StaticResource Bare}" ToolTipService.ToolTip="切换侧栏" AutomationProperties.Name="切换侧栏">

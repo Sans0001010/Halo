@@ -11,7 +11,7 @@ public sealed partial class MainWindow{
     string section="";
     void TasksClick(object s,RoutedEventArgs e)=>OpenPage("待办");
     void SoundClick(object s,RoutedEventArgs e)=>OpenPage("声音与手机");
-    void ModelClick(object s,RoutedEventArgs e)=>OpenPage("GPT 与语音");
+    void ModelClick(object s,RoutedEventArgs e)=>OpenPage(Demo?"演示中心":"GPT 与语音");
     void AttentionClick(object s,RoutedEventArgs e)=>OpenPage("主动提醒与记忆");
     void SettingsClick(object s,RoutedEventArgs e)=>OpenPage("设置");
     async void OpenPage(string name){
@@ -31,13 +31,22 @@ public sealed partial class MainWindow{
         if(modal==null||!Active||name=="")return;
         section=name;updateModal=null;options!.Children.Clear();errorLine!.Visibility=Hide;
         var title=Row(8);
-        if(name!="设置")title.Children.Add(Icon("\uE72B","返回设置",()=>Page("设置")));
+        if(name!="设置"){
+            var parent=name switch{
+                "生活与成长" or "私人时间线" or "提醒记录" or "费用明细"=>"更多工具",
+                "晨报演练" or "起床与情境" or "卧室观察" or "电脑房观察" or "技能与扩展" or "模拟预算" or "更新与核准"=>"演示中心",
+                "手机配对" or "音色与音量上限"=>"声音与手机",
+                "记忆"=>"主动提醒与记忆", _=>"设置"
+            };
+            title.Children.Add(Icon("\uE72B","返回"+parent,()=>Page(parent)));
+        }
         title.Children.Add(Text(name,20,true));modal.Title=title;
         switch(name){
             case "设置":
-                Link("\uE8BD","GPT 与语音",value:Cloud?"GPT":"本机");
+                if(Demo)Link("\uE768","演示中心");
+                else Link("\uE8BD","GPT 与语音",value:Cloud?"GPT":"本机");
                 Link("\uEA8F","主动提醒与记忆");
-                Link("\uE9CA","天气与位置");
+                if(!Demo)Link("\uE9CA","天气与位置");
                 Link("\uE767","声音与手机");
                 Link("\uE72E","权限与隐私");
                 Link("\uE712","更多工具");break;
@@ -72,12 +81,19 @@ public sealed partial class MainWindow{
             case "权限与隐私":
                 Link("\uE72E","开启隐私模式",async ()=>await Act("senses","privacy",new{enabled=true}));
                 Link("\uE716","进入访客模式",async ()=>await Act("senses","guest",new{enabled=true}));
-                Link("\uE8EA","设备与配对权限",()=>Aux("controls"));break;
+                Link("\uE8EA","手机配对");break;
             case "更多工具":
-                Link("\uE81C","生活与成长",()=>Aux("life"));
-                Link("\uE81C","私人时间线",()=>Aux("memory"));
-                Link("\uE823","提醒记录",()=>Aux("attention"));
-                Link("\uE8A5","账单与手动核对",()=>Aux("gpt"));break;
+                Link("\uE81C","生活与成长");
+                Link("\uE81C","私人时间线");
+                Link("\uE823","提醒记录");
+                if(!Demo)Link("\uE8A5","费用明细");break;
+            case "生活与成长":Library();break;
+            case "私人时间线":Timeline();break;
+            case "提醒记录":ReminderLog();break;
+            case "费用明细":Billing();break;
+            case "手机配对":Pairing();break;
+            case "音色与音量上限":Tuning();break;
+            default:if(Demo)DemoSection(name);break;
         }
         Enter(options,6);
     }
@@ -85,14 +101,6 @@ public sealed partial class MainWindow{
         var from=section;updateModal=null;options!.Children.Clear();Add(Text(prompt));
         var b=Row();b.Children.Add(Btn("确认",async ()=>{b.IsHitTestVisible=false;if(await action())Page(from);else b.IsHitTestVisible=true;},true));
         b.Children.Add(Btn("取消",()=>Page(from)));Add(b);
-    }
-    void Aux(string key){
-        try{
-            var exe=Path.Combine(Core.Project,"release","HaloCompanion","Halo.exe");
-            if(File.Exists(exe))Core.Start(exe,"--attached","--panel",key);
-            else Core.Start("pythonw.exe","-B",Path.Combine(Core.Project,"HaloApp.py"),"--attached","--panel",key);
-            modal?.Hide();
-        }catch{Toast("找不到扩展工具，请检查安装目录。");}
     }
     void Link(string glyph,string text,Action? act=null,string value=""){
         var btn=Btn("",act??(()=>Page(text)));

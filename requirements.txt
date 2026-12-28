@@ -1,6 +1,7 @@
 # Installed versions on the test computer. This list does not install anything.
 # Windows 11 x64, Python 3.13.7, Windows PowerShell 5.1 and System.Speech
-PySide6==6.9.2
+# Windows build icon
+Pillow==10.4.0
 # Optional OpenAI Realtime voice calls
 websocket-client==1.8.0
 # Only needed for optional trusted LAN HTTPS

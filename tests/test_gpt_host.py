@@ -97,6 +97,50 @@ class HostGPTTests(unittest.TestCase):
         s.select("sim-speaker", "模拟", "open")
         s.profiles[s.profile] = s.current.copy()
 
+    def test_barge_in_stops_only_the_current_speaker_and_discards_late_data(self):
+        import halo_core
+        import math
+        import struct
+        self.enable()
+        self.route()
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        def speak(key, pcm, output, **kwargs):
+            output(bytes(4800))
+            gate.wait(2)
+            output(bytes(4800))
+            kwargs["on_text"]("late")
+            return dict(text="late", interrupted=True, cost_micros=900)
+        self.voice.side_effect = speak
+        h = self.h
+        with patch("gpt_realtime.RealtimeTurn.interrupt", side_effect=gate.set) as cancel:
+            uid = self.submit(self.arm(captions=False))["result"]["id"]
+            self.assertTrue(self.adapter.started.wait(1))
+            tone = lambda f: struct.pack("<960h", *(int(6000*math.sin(i*f)) for i in range(960)))
+            pcm = tone(.37)
+            h.desktop_seen = time.monotonic()
+            for args in [("foreign", h.epoch, uid), (h.desktop, "stale", uid), (h.desktop, h.epoch, "other")]:
+                with self.assertRaises((ValueError, Denied)):
+                    self.cloud.overlap(*args, pcm)
+            echo = tone(.10)
+            halo_core.render_reference(echo, 16000)
+            frame = lambda buf: self.cloud.overlap(h.desktop, h.epoch, uid, buf)
+            for block in (echo, echo, pcm):
+                self.assertFalse(frame(block)["interrupted"])
+            self.assertTrue(frame(pcm)["interrupted"])
+            job = self.finish()["job"]
+            cancel.assert_called_once()
+            self.assertTrue(job["interrupted"])
+            self.assertEqual((job["text"], job["error"]), ("", ""))
+            self.assertFalse(h.sound.cancel)
+            self.assertTrue(h.snapshot("desktop")["speech"]["active"])
+            with self.assertRaises(Denied):
+                h.check_audio_policy("preview")
+            h.stop()
+            self.assertFalse(h.snapshot("desktop")["speech"]["active"])
+            with self.assertRaises((ValueError, Denied)):
+                frame(pcm)
+
     def test_only_desktop_and_no_plain_key_in_state_or_files(self):
         h = self.h
         with self.assertRaises(Denied):

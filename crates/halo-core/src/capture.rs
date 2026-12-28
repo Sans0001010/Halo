@@ -6,8 +6,15 @@ use std::{
     time::{Duration, Instant},
 };
 static SERIAL: AtomicU64 = AtomicU64::new(0);
+static HELD: std::sync::Mutex<Option<(u64, Vec<u8>)>> = std::sync::Mutex::new(None);
 pub fn cut() -> Value {
-    json!(SERIAL.fetch_add(1, SeqCst) + 1)
+    let id = SERIAL.fetch_add(1, SeqCst) + 1;
+    if let Ok(mut pending) = HELD.lock() {
+        if let Some((_, mut pcm)) = pending.take() {
+            pcm.fill(0)
+        }
+    }
+    json!(id)
 }
 type Handle = *mut c_void;
 #[repr(C)]
@@ -102,13 +109,19 @@ impl Clip {
         } else {
             self.loud = 0
         }
-        if self.start.is_none() && self.loud >= 3 {
+        if self.start.is_none() && self.loud >= 5 {
             self.start = Some(self.blocks.saturating_sub(15) * 640);
         }
         if self.start.is_some() && rms < 200. {
             self.silent += 1
         } else {
             self.silent = 0
+        }
+        // A click or short syllable alone must not end the call or start a new paid turn.
+        if self.silent >= 26 && self.voiced < 8 {
+            self.start = None;
+            self.silent = 0;
+            self.voiced = 0;
         }
         self.silent >= 38 || self.blocks >= 400
     }
@@ -141,6 +154,12 @@ fn record(v: &Value) -> Result<Vec<u8>, &'static str> {
         extra: 0,
     };
     let mut handle = std::ptr::null_mut();
+    let mut monitor = if v["op"] == "overlap" {
+        Some(super::desktop::Monitor::new(v)?)
+    } else {
+        None
+    };
+    let mut batch = Vec::with_capacity(960);
     if !valid(v) {
         return Err(END);
     }
@@ -172,11 +191,14 @@ fn record(v: &Value) -> Result<Vec<u8>, &'static str> {
     }
     let mut clip = Clip::default();
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(8) {
+    let mut index = 0;
+    let mut idle = started;
+
+    while started.elapsed() < Duration::from_secs(if monitor.is_some() { 145 } else { 8 }) {
         if !valid(v) {
             return Err(END);
         }
-        let index = clip.blocks % mic.frames.len();
+        index %= mic.frames.len();
         let (h, samples) = &mut mic.frames[index];
         if unsafe { std::ptr::read_volatile(&raw const h.flags) } & 1 == 0 {
             std::thread::sleep(Duration::from_millis(8));
@@ -185,19 +207,61 @@ fn record(v: &Value) -> Result<Vec<u8>, &'static str> {
         if h.recorded != 640 {
             return Err(FAIL);
         }
-        if clip.feed(&samples[..]) {
-            break;
-        }
+        batch.extend_from_slice(&samples[..]);
+        index += 1;
         h.recorded = 0;
         if unsafe { waveInAddBuffer(handle, &mut **h, SIZE) } != 0 {
             return Err(FAIL);
         }
+        if batch.len() != 960 {
+            continue;
+        }
+        if let Some(ref mut watch) = monitor {
+            let (clean, busy) = watch.filter(&batch)?;
+            if !valid(v) {
+                return Err(END);
+            }
+            batch = clean;
+            if busy {
+                idle = Instant::now()
+            }
+            if clip.start.is_none() && idle.elapsed() > Duration::from_secs(25) {
+                break;
+            }
+        }
+        for frame in batch.chunks_exact(320) {
+            clip.feed(frame);
+        }
+        batch.clear();
+        if let Some(start) = clip.start {
+            if clip.silent >= 26 || clip.bytes.len() - start >= 256000 {
+                break;
+            }
+        } else if clip.bytes.len() > 19200 {
+            clip.bytes.drain(..9600);
+            clip.blocks -= 15;
+            clip.voiced = clip.loud;
+        }
     }
     drop(mic);
-    clip.finish()
+    let mut bytes = clip.finish()?;
+    bytes.truncate(256000);
+    Ok(bytes)
 }
 pub fn run(v: &Value) -> Result<Value, &'static str> {
-    if !valid(v) || !v["ticket"].is_string() {
+    if v["op"] == "overlap" {
+        if !valid(v) || v["demo"] == true {
+            return Err(END);
+        }
+        let pcm = record(v)?;
+        let mut slot = HELD.lock().map_err(|_| END)?;
+        if !valid(v) {
+            return Err(END);
+        }
+        *slot = Some((SERIAL.load(SeqCst), pcm));
+        return Ok(json!({"buffered":true}));
+    }
+    if v["demo"] == true || !valid(v) || !v["ticket"].is_string() {
         return Err(END);
     }
     let state = super::desktop::request(&json!({"area":"state"}))?;
@@ -207,7 +271,16 @@ pub fn run(v: &Value) -> Result<Value, &'static str> {
     {
         return Err(END);
     }
-    let pcm = record(v)?;
+    let pcm = if v["buffered"] == true {
+        HELD.lock()
+            .map_err(|_| END)?
+            .take()
+            .filter(|x| x.0 == SERIAL.load(SeqCst))
+            .ok_or(END)?
+            .1
+    } else {
+        record(v)?
+    };
     if !valid(v) {
         return Err(END);
     }
@@ -216,6 +289,24 @@ pub fn run(v: &Value) -> Result<Value, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reject_click_then_accept_speech() {
+        let mut clip = Clip::default();
+        let pulse: Vec<i16> = (0..320)
+            .map(|i| if i % 2 == 0 { 1150 } else { -1150 })
+            .collect();
+        for _ in 0..5 {
+            clip.feed(&pulse);
+        }
+        for _ in 0..30 {
+            assert!(!clip.feed(&[0; 320]));
+        }
+        assert!(clip.start.is_none());
+        for _ in 0..10 {
+            clip.feed(&pulse);
+        }
+        assert_eq!(clip.finish().unwrap().len(), 20 * 640);
+    }
     #[test]
     fn synthetic_gate() {
         let mut clip = Clip::default();

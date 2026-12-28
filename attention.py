@@ -129,7 +129,7 @@ class Attention(OwnerActions):
     def _quiet(self, d, now):
         h = self.host
         return (h.closing.is_set() or h.privacy or h.guest or not self.options["enabled"]
-                or self.life._muted(d, now) or h.listen_ticket or h.transcribing or h.cloud.running
+                or self.life._muted(d, now) or h.listen_ticket or h.transcribing or h.cloud.running or h.cloud.monitoring()
                 or h.writer.view().get("busy") or now < self.stopped_at+10)
 
     def _busy(self, now):

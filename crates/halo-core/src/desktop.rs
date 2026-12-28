@@ -56,8 +56,15 @@ impl Drop for Statement {
         }
     }
 }
+fn demo() -> bool {
+    std::env::args_os().any(|arg| arg == "--demo")
+}
 fn credential() -> Option<String> {
-    let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Halo\local\runtime.sqlite3");
+    let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(if demo() {
+        r"Halo\demo\runtime.sqlite3"
+    } else {
+        r"Halo\local\runtime.sqlite3"
+    });
     if !path.is_file() || path.is_symlink() {
         return None;
     }
@@ -147,12 +154,72 @@ fn allowed(area: &str, action: &str) -> bool {
                     | "preview"
                     | "forget"
             )
-            | ("life", "chat" | "task" | "quiet")
+            | (
+                "life",
+                "chat"
+                    | "task"
+                    | "quiet"
+                    | "add"
+                    | "pause"
+                    | "record"
+                    | "research"
+                    | "desk"
+                    | "preview"
+                    | "correct"
+                    | "forget"
+                    | "sample"
+            )
+            | ("pair", "start" | "approve" | "revoke")
+            | (
+                "attention",
+                "lan_list" | "lan_enable" | "lan_disable" | "test_notice"
+            )
             | ("senses", "privacy" | "guest")
-    )
+    ) || (demo()
+        && matches!(
+            (area, action),
+            ("events", "trigger")
+                | ("morning", "replay")
+                | (
+                    "senses",
+                    "signal"
+                        | "scene"
+                        | "home"
+                        | "window"
+                        | "channel"
+                        | "zone"
+                        | "light"
+                        | "calibrate"
+                        | "sample"
+                        | "room"
+                )
+                | (
+                    "platform",
+                    "guard"
+                        | "skill"
+                        | "skill_back"
+                        | "extension_install"
+                        | "extension_test"
+                        | "extension_uninstall"
+                        | "extension_enable"
+                        | "extension_disable"
+                        | "extension_revoke"
+                        | "extension_configure"
+                        | "extension_rollback"
+                        | "budget_setup"
+                        | "budget_schedule"
+                        | "budget_advance"
+                        | "budget_reserve"
+                        | "budget_settle"
+                        | "release_check"
+                        | "release_approve"
+                        | "release_reject"
+                        | "release_rollback"
+                )
+        ))
 }
 fn snapshot(d: &Value) -> Result<Value, &'static str> {
-    if d["role"] != "desktop" || d["demo"] != false || !d["epoch"].is_string() {
+    if d["role"] != "desktop" || d["demo"] != demo() || !d["epoch"].is_string() {
         return Err(INVALID);
     }
     let g = &d["gpt"];
@@ -186,8 +253,12 @@ fn snapshot(d: &Value) -> Result<Value, &'static str> {
         "voice_ready":g["voice_ready"], "job":g["job"], "speech":d["speech"],
         "situation":a["situation"],"attention_reason":a["reason"],"memories":a["memories"],"log":a["log"],
         "busy":g["busy"], "assessing":g["assessing"], "chat":g["chat"],
-        "writer":{"answer":w["answer"],"error":w["error"],"available":w["available"],"busy":w["busy"],"generation":w["generation"]},
+        "writer":{"answer":w["answer"],"error":w["error"],"available":w["available"],"busy":w["busy"],"generation":w["generation"],"interrupted":w["interrupted"]},
         "options":a["options"],"inbox":a["inbox"],"shared":memories,
+        "library":{"records":life["records"],"modules":life["modules"],"virtual":life["virtual"]},
+        "pair":d["pairing"],"demo":demo(),
+        "sim":if demo(){json!({"morning":d["morning"],"senses":d["senses"],"platform":d["platform"]})}else{Value::Null},
+        "bills":{"month":g["month"],"by_kind":g["by_kind"],"balance":g["balance"],"expires_in":g["expires_in"]},
         "tasks":tasks,"target":life["target"],"quiet":life["day_quiet"]
     }))
 }
@@ -198,7 +269,11 @@ pub fn request(v: &Value) -> Result<Value, &'static str> {
         return Err(INVALID);
     }
     let token = credential().ok_or(DOWN)?;
-    let base = "http://127.0.0.1:8865";
+    let base = if demo() {
+        "http://127.0.0.1:8866"
+    } else {
+        "http://127.0.0.1:8865"
+    };
     let client = Client::builder()
         .redirect(Policy::none())
         .no_proxy()
@@ -214,7 +289,8 @@ pub fn request(v: &Value) -> Result<Value, &'static str> {
             .ok_or(INVALID)?;
         let epoch = v["epoch"].as_str().ok_or(INVALID)?;
         let send = match area {
-            "audio" | "voice" | "playback" => client
+            "events" => client.post(format!("{base}/v1/events")).json(&v["data"]),
+            "audio" | "voice" | "playback" | "pair" | "morning" => client
                 .post(format!("{base}/v1/{area}/{action}"))
                 .json(&v["data"]),
             "profiles" => client
@@ -229,9 +305,58 @@ pub fn request(v: &Value) -> Result<Value, &'static str> {
     };
     response(req, area, token, base)
 }
+pub struct Monitor {
+    client: Client,
+    token: String,
+    job: String,
+    epoch: String,
+}
+impl Monitor {
+    pub fn new(v: &Value) -> Result<Self, &'static str> {
+        let client = Client::builder()
+            .redirect(Policy::none())
+            .no_proxy()
+            .timeout(Duration::from_millis(650))
+            .build()
+            .map_err(|_| DOWN)?;
+        Ok(Self {
+            client,
+            token: credential().ok_or(DOWN)?,
+            job: v["job"].as_str().ok_or(INVALID)?.into(),
+            epoch: v["epoch"].as_str().ok_or(INVALID)?.into(),
+        })
+    }
+    pub fn filter(&self, pcm: &[i16]) -> Result<(Vec<i16>, bool), &'static str> {
+        let base = "http://127.0.0.1:8865";
+        let payload: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let res = self
+            .client
+            .post(format!("{base}/v1/speech/overlap"))
+            .bearer_auth(&self.token)
+            .header("Origin", base)
+            .header("X-Control-Epoch", &self.epoch)
+            .header("X-Voice-Job", &self.job)
+            .header("Content-Type", "application/octet-stream")
+            .body(payload)
+            .send()
+            .and_then(|r| r.error_for_status())
+            .map_err(|_| "插话检测已停止。")?;
+        let answer: Value = serde_json::from_reader(res.take(16384)).map_err(|_| INVALID)?;
+        let samples: Vec<i16> =
+            serde_json::from_value(answer["pcm"].clone()).map_err(|_| INVALID)?;
+        if samples.len() != 960 {
+            return Err(INVALID);
+        }
+        Ok((samples, answer["busy"] == true))
+    }
+}
 pub fn submit(v: &Value, pcm: Vec<u8>) -> Result<Value, &'static str> {
     let token = credential().ok_or(DOWN)?;
-    let base = "http://127.0.0.1:8865";
+    let base = if demo() {
+        "http://127.0.0.1:8866"
+    } else {
+        "http://127.0.0.1:8865"
+    };
     let client = Client::builder()
         .redirect(Policy::none())
         .no_proxy()

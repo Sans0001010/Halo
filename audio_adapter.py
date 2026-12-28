@@ -8,6 +8,7 @@ the owner to verify the physical route.
 from __future__ import annotations
 
 import io
+import halo_core
 import sys
 import time
 import wave
@@ -126,6 +127,7 @@ def _render(enum, device, volume, key, reference, output, rate, samples, gain, s
             if stop.is_set():
                 break
             output.write(pcm)
+            halo_core.render_reference(pcm,rate)
             position += count
             if not output.running:
                 if stop.is_set():

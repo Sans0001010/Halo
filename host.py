@@ -73,6 +73,9 @@ class Host(Workspace):
         with self.lock:
             self.epoch = secrets.token_hex(12)
             self.listen_ticket = None
+            self.cloud.voice_until=0
+            self.cloud.monitor_seen=0
+            self.cloud.interrupted_local=None
             self.cloud.stop()
             self.attention.silence()
             self.sound.stop()
@@ -110,6 +113,8 @@ class Host(Workspace):
             view.update(presets=list(getattr(self.sound.voice,"presets",{})), morning=self.morning.snapshot(), pairing=self.pair.info(),
                         devices=devices, profiles=self.sound.profiles.copy(),
                         device_id=self.sound.current["device_id"])
+            if not self.privacy and not self.guest and hasattr(self,"private_link"):
+                view["pairing"].update(self.private_link.details)
             if self.privacy or self.guest:
                 view["pairing"].update(enabled=False, reason="隐私或访客模式已暂停配对。")
         return view
@@ -257,6 +262,14 @@ class Request(BaseHTTPRequestHandler):
                 return self.reply(200, {"service": "Halo", "version": "0.6", "ok": True})
             body = None
         else:
+            if self.command=="POST" and self.path=="/v1/speech/overlap":
+                auth=self.headers.get("Authorization","")
+                if (not srv.local or self.headers.get("Origin")!=srv.origin or "Transfer-Encoding" in self.headers
+                        or self.headers.get_content_type()!="application/octet-stream" or not auth.startswith("Bearer ")
+                        or self.headers.get("Content-Length")!="1920" or not equals(auth[7:],srv.host.desktop)):
+                    raise Denied()
+                return self.reply(200,srv.host.cloud.overlap(auth[7:],self.headers.get("X-Control-Epoch",""),
+                                  self.headers.get("X-Voice-Job",""),self.rfile.read(1920)))
             if self.command == "POST" and self.path in ("/v1/speech/pcm", "/v1/speech/realtime"):
                 if (self.headers.get("Origin") != srv.origin or "Transfer-Encoding" in self.headers
                         or self.headers.get_content_type() != "application/octet-stream"):

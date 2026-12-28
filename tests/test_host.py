@@ -265,6 +265,48 @@ class HostTests(unittest.TestCase):
         for text in (t, "机主自取名", "never log me", "speaker1", self.host.desktop):
             self.assertNotIn(text, log)
 
+    def test_winui_private_link_consent_scope_and_revoke(self):
+        from tray import PrivateLink
+        from unittest.mock import patch
+        closed = threading.Event()
+
+        class Listener:
+            server_port = 8865
+
+            def __init__(self, ip=None, port=None, **opts):
+                self.bind = (ip, port, opts.get("subnet"))
+
+            def start(self, host):
+                self.host = host
+
+            def end(self):
+                closed.set()
+
+        h = self.host
+        h.private_link = link = PrivateLink(h, Listener(), self.folder)
+        self.addCleanup(link.close)
+        ip, subnet = "192.168.50.5", "192.168.50.0/24"
+        def run(action, **data):
+            return h.handle(True, "POST", "/v1/work/attention", h.desktop,
+                            dict(action="lan_"+action,data=data), uuid4().hex, h.epoch)
+        with patch.object(lan, "addresses", return_value=[(ip, subnet)]), \
+                patch.object(lan, "prepare", return_value=(object(), "root.cer", "digest")) as prepare, \
+                patch.object(lan, "qr", return_value="code"):
+            self.assertEqual(run("list")["result"]["options"], [dict(ip=ip, subnet=subnet)])
+            for bad in (dict(ip=ip, subnet=subnet, confirmed=False),
+                        dict(ip=ip, subnet="192.168.0.0/16", confirmed=True)):
+                with self.assertRaises(ValueError):
+                    run("enable", **bad)
+            prepare.assert_not_called()
+            info = run("enable", ip=ip, subnet=subnet, confirmed=True)["pairing"]
+            self.assertEqual(link.listener.bind, (ip, 9865, subnet))
+            self.assertEqual(info["digest"], "digest")
+            self.assertEqual(info["url"], "https://"+ip+":9865/phone")
+            self.assertNotIn("pairing", h.snapshot("phone"))
+            self.assertNotIn("digest", run("disable")["pairing"])
+            self.assertTrue(closed.wait(1))
+            self.assertFalse(h.pair.approved)
+
     def test_https_phone_api_loopback_rejects_desktop_and_wrong_origin(self):
         # Only loopback sockets. Validate the simulated private address against the real TLS leaf.
         name = "192.168.31.60"

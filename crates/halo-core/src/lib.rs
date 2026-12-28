@@ -5,6 +5,8 @@ mod client;
 mod companion;
 #[cfg(windows)]
 mod desktop;
+mod duplex;
+mod receipt;
 mod router;
 mod weather;
 use serde_json::{Value, json};
@@ -12,7 +14,7 @@ use serde_json::{Value, json};
 fn dispatch(v: &Value) -> Result<Value, &'static str> {
     match v["op"].as_str() {
         #[cfg(windows)]
-        Some("capture") => capture::run(v),
+        Some("capture" | "overlap") => capture::run(v),
         #[cfg(windows)]
         Some("cut") => Ok(capture::cut()),
         #[cfg(windows)]
@@ -20,6 +22,8 @@ fn dispatch(v: &Value) -> Result<Value, &'static str> {
         Some("route") => Ok(router::route(v)),
         Some("render") => client::render(v),
         Some("navigation") => Ok(client::navigation(v["demo"] == true)),
+        Some("quote") => receipt::quote(v),
+        Some("barge") => duplex::evaluate(v),
         Some("learn") => companion::learn(v),
         Some("consider") => companion::consider(v),
         Some("validate") => companion::validate(v),

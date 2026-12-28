@@ -1,1 +1,1 @@
-"""Native Halo desktop controls."""
+"""Windows shell entry points for Halo."""

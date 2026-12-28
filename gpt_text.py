@@ -67,8 +67,11 @@ def receipt(response):
             or not 0 <= cached <= incoming or incoming < 1 or not 1 <= outgoing <= MAX_OUTPUT
             or total != incoming + outgoing):
         raise TextError()
-    # Per million tokens, in thousandths of USD. Round *up* to a microdollar.
-    cost = ((incoming-cached)*750 + cached*75 + outgoing*4500 + 999)//1000
+    import halo_core
+    try:
+        cost = halo_core.call("quote", kind="text", usage=u)
+    except halo_core.CoreError:
+        raise TextError() from None
     if cost > RESERVE_MICROS:
         raise TextError()
     return cost

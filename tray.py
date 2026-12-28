@@ -116,165 +116,141 @@ class _TrayAttention:
         self.worker.start()
 
 
-def run_tray(host, server, folder, auto_open):
-    from PySide6.QtCore import Qt, QTimer
-    from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor
-    from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QMessageBox, QInputDialog
-    app = QApplication([])
-    app.setQuitOnLastWindowClosed(False)
-    name = "Halo" + (" · 模拟音箱" if host.demo else "")
-    icon = QPixmap(64, 64)
-    icon.fill(Qt.GlobalColor.transparent)
-    pen = QPainter(icon)
-    pen.setRenderHint(QPainter.RenderHint.Antialiasing)
-    pen.setPen(Qt.PenStyle.NoPen)
-    pen.setBrush(QColor("#1d3040"))
-    pen.drawRoundedRect(0, 0, 64, 64, 15, 15)
-    pen.setBrush(QColor("#ffa860" if not host.demo else "#84d6c9"))
-    pen.drawEllipse(14, 12, 36, 36)
-    pen.fillRect(8, 35, 48, 14, QColor("#1d3040"))
-    pen.fillRect(10, 38, 44, 4, QColor("#fff4db"))
-    pen.fillRect(19, 46, 26, 3, QColor("#fff4db"))
-    pen.end()
-    tray = QSystemTrayIcon(QIcon(icon) if host.demo else QIcon(str(Path(__file__).parent / "web" / "halo.png")))
-    notices = _TrayAttention(host, tray.icon().pixmap(32, 32).toImage())
-    menu = QMenu()
-    info = menu.addAction(name)
-    info.setEnabled(False)
-    menu.addSeparator()
 
-    def open_control():
-        if host.active():
-            open_window(host.demo)
+class PrivateLink:
+    """The WinUI pairing dialog is the only place which enables the 30 minute listener."""
+    def __init__(self,host,server,folder):
+        self.host,self.server,self.folder=host,server,folder
+        self.listener=None
+        self.deadline=0
+        self.details={}
 
-    menu.addAction("打开 Halo 应用", open_control)
-    menu.addAction("打开提醒", notices.open_reminders)
-    quiet = menu.addAction("今天别催", notices.quiet_today)
-    menu.addAction("停止播放、倒计时与生成", lambda: host.stop())
-    menu.addAction("开启隐私模式", host.hide)
-    menu.addAction("撤销手机配对并停止", host.revoke)
-    toggle = menu.addAction("开启 iPhone 局域网 HTTPS…")
-    evidence = menu.addAction("查看公开证书与指纹")
-    evidence.setEnabled(False)
-    menu.addAction("打开中文说明", lambda: os.startfile(str(Path(__file__).with_name("README.md"))))
-    menu.addSeparator()
-    menu.addAction("停止并退出", host.closing.set)
+    def close(self):
+        with self.host.lock:
+            old,self.listener=self.listener,None
+            self.details={}
+            if old:
+                self.host.revoke()
+                self.host.pair.lan=""
+                self.host.pair.qr=None
+                threading.Thread(target=old.end,daemon=True).start()
 
-    lan_server = None
-    certificate = digest = None
-    deadline = 0
-
-    def disable():
-        nonlocal lan_server
-        if lan_server:
-            with host.lock:
-                host.revoke()
-                host.pair.lan = ""
-                host.pair.qr = None
-            lan_server.end()
-            lan_server = None
-        toggle.setText("开启 iPhone 局域网 HTTPS…")
-        evidence.setEnabled(False)
-
-    def show_public():
-        if not lan_server:
-            return
-        text = (f"手机入口  {host.pair.lan}\n\n公开根证书  {certificate}\nSHA-256\n{digest}\n\n"
-                "仅把 .cer 通过可信渠道交给本人的 iPhone，先核对指纹。"
-                "信任根证书会改变手机的信任设置，请自行决定。不要传输其他文件。"
-                "如不接受，请关闭局域网并使用延迟试听。请勿绕过证书警告。\n\n"
-                "连接就绪后在电脑控制台生成临时配对码，在两端核对四位数字。")
-        dialog = QMessageBox(QMessageBox.Icon.Information, name, text)
-        dialog.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        reveal = dialog.addButton("打开证书目录", QMessageBox.ButtonRole.ActionRole)
-        dialog.addButton("关闭说明", QMessageBox.ButtonRole.RejectRole)
-        dialog.exec()
-        if dialog.clickedButton() == reveal:
-            os.startfile(str(certificate.parent))
-
-    def enable():
-        nonlocal lan_server, certificate, digest, deadline
-        if lan_server:
-            disable()
-            return
-        if not host.active():
-            return
-        if host.sound.cancel:
-            QMessageBox.information(None, name, "请先停止试听。")
-            return
+    def act(self,action,data):
+        from playback import require
+        import lan
+        host=self.host
+        if action=="disable" and not data:
+            self.close()
+            return {}
+        require(not host.privacy and not host.guest and host.active())
+        if action=="list" and not data:
+            return dict(options=[dict(ip=ip,subnet=str(net)) for ip,net in lan.addresses()])
+        require(action=="enable" and set(data)=={"ip","subnet","confirmed"} and data["confirmed"] is True)
+        require(not self.listener and not host.sound.cancel and not host.listen_ticket and not host.cloud.running
+                and not host.cloud.monitoring(),
+                "请先结束通话、配对入口或播放。")
+        ip=data["ip"]
+        match=next((net for addr,net in lan.addresses() if addr==ip and str(net)==data["subnet"]),None)
+        require(match is not None,"网络状态有变化，请重新核对。")
+        port=self.server.server_port+1000
+        target=f"https://{ip}:{port}/phone"
         try:
-            import lan
-            options = lan.addresses()
-            if not options:
-                QMessageBox.information(None, name, "未找到可用的专用局域网 IPv4。保留电脑延迟试听。")
-                return
-            ip, subnet = options[0]
-            if len(options) > 1:
-                ip, ok = QInputDialog.getItem(None, name, "选择与 iPhone 同网的电脑地址",
-                                              [x[0] for x in options], 0, False)
-                if not ok:
-                    return
-                subnet = dict(options)[ip]
-            port = server.server_port + 1000
-            target = f"https://{ip}:{port}/phone"
-            notice = (f"在 {target} 开放 30 分钟，限 {subnet}。\n"
-                      "将创建或复用本机专用 HTTPS 证书，密钥仅保存在当前账户。"
-                      "不会自动添加防火墙规则或安装证书。请仅在可信家庭网络启用。\n\n"
-                      "手机须先信任证书，再输入一次性配对码，并在此电脑确认。"
-                      "默认只允许试听、调音、停止与保存。需另行勾选才允许接续对话和待办。"
-                      "启用会取消已有配对与待播试听。\n\n现在开启吗？")
-            answer = QMessageBox.question(None, name, notice, QMessageBox.StandardButton.Yes |
-                                           QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
-            if (answer != QMessageBox.StandardButton.Yes or not host.active()
-                    or (ip, subnet) not in lan.addresses()):
-                return
-            context, certificate, digest = lan.prepare(folder / "tls", ip)
-            qr = lan.qr(target)
-            lan_server = type(server)(ip, port, tls=context, subnet=subnet)
-            with host.lock:
-                host.revoke()
-                host.pair.lan, host.pair.qr = target, qr
-            lan_server.start(host)
-            deadline = time.monotonic() + 1800
-            toggle.setText("关闭局域网并撤销配对")
-            evidence.setEnabled(True)
-            show_public()
+            context,certificate,digest=lan.prepare(self.folder/"tls",ip)
+            qr=lan.qr(target)
+            require(host.active() and (ip,match) in lan.addresses())
+            listener=type(self.server)(ip,port,tls=context,subnet=match)
+            self.listener=listener
+            host.revoke()
+            host.pair.lan,host.pair.qr=target,qr
+            self.details=dict(certificate=str(certificate),digest=digest)
+            self.deadline=time.monotonic()+1800
+            listener.start(host)
         except Exception:
-            disable()
-            QMessageBox.warning(None, name, "局域网 HTTPS 未开启，请检查本机依赖、证书与地址。仍可延迟试听。")
+            self.close()
+            raise ValueError("局域网入口未开启，请核对依赖、网络和证书。") from None
+        return self.details
 
-    toggle.triggered.connect(enable)
-    evidence.triggered.connect(show_public)
-    tray.setContextMenu(menu)
-    tray.activated.connect(lambda reason: open_control()
-                           if reason == QSystemTrayIcon.ActivationReason.DoubleClick else None)
-    tray.show()
+class ShellImage:
+    def toHICON(self):
+        import ctypes as c
+        from ctypes import wintypes as w
+        from attention_windows import _bind
+        user=c.WinDLL("user32")
+        load=_bind(user,"LoadImageW",w.HANDLE,w.HINSTANCE,w.LPCWSTR,w.UINT,c.c_int,c.c_int,w.UINT)
+        path=Path(__file__).parent/"release"/"HaloDuplex"/"Halo.ico"
+        image=load(None,str(path),1,32,32,16) if path.is_file() else None
+        if not image:
+            icon=_bind(user,"LoadIconW",w.HICON,w.HINSTANCE,c.c_void_p)(None,32512)
+            image=_bind(user,"CopyIcon",w.HICON,w.HICON)(icon)
+        return image
 
-    def refresh():
-        if host.closing.is_set():
+def run_tray(host,server,folder,auto_open):
+    """The taskbar icon is a Windows shell surface. All application panels live in WinUI."""
+    import ctypes as c
+    from ctypes import wintypes as w
+    from attention_windows import _notice_api,_bind,_message_window,_Icon,_CALLBACK
+    user,shell=_notice_api()
+    image=ShellImage()
+    notices=_TrayAttention(host,image)
+    link=host.private_link=PrivateLink(host,server,folder)
+    name="Halo · 无声演示" if host.demo else "Halo"
+    def show(panel=""):
+        if host.active():
+            try:open_window(host.demo,panel=panel)
+            except OSError:notices._note("请先构建 WinUI 3 应用")
+    choices=[
+        ("打开 Halo",show),("打开提醒",notices.open_reminders),("今天别催",notices.quiet_today),
+        ("停止播放、倒计时与生成",host.stop),("开启隐私模式",host.hide),
+        ("iPhone 配对与证书…",lambda:show("pair")),("撤销手机配对并停止",host.revoke),
+        ("关闭局域网入口",link.close),("打开说明",lambda:os.startfile(str(Path(__file__).with_name("README.md")))),
+        ("停止并退出",host.closing.set)]
+    create=_bind(user,"CreatePopupMenu",w.HMENU)
+    append=_bind(user,"AppendMenuW",w.BOOL,w.HMENU,w.UINT,c.c_size_t,w.LPCWSTR)
+    track=_bind(user,"TrackPopupMenu",w.UINT,w.HMENU,w.UINT,c.c_int,c.c_int,c.c_int,w.HWND,c.c_void_p)
+    destroy=_bind(user,"DestroyMenu",w.BOOL,w.HMENU)
+    focus=_bind(user,"SetForegroundWindow",w.BOOL,w.HWND)
+    point=_bind(user,"GetCursorPos",w.BOOL,c.POINTER(w.POINT))
+    def popup(hwnd):
+        handle=create()
+        try:
+            append(handle,1,0,name)
+            for i,(label,_) in enumerate(choices,1):
+                if i in (1,4,6,10):append(handle,0x800,0,None)
+                append(handle,0,i,label)
+            p=w.POINT()
+            if point(c.byref(p)):
+                focus(hwnd)
+                n=track(handle,0x102,p.x,p.y,0,hwnd,None)
+                if 0<n<=len(choices):choices[n-1][1]()
+        finally:destroy(handle)
+
+    with _message_window(user) as (hwnd,events):
+        icon=_Icon(c.sizeof(_Icon),hwnd,1,1|2|4,_CALLBACK)
+        icon.szTip=name
+        icon.hIcon=image.toHICON()
+        msg=w.MSG()
+        try:
+            if auto_open:show()
+            due=0
+            while not host.closing.wait(.035):
+                now=time.monotonic()
+                if now>=due:
+                    if link.listener and (host.privacy or host.guest or not host.active() or now>=link.deadline):link.close()
+                    notices.refresh()
+                    icon.szTip=(name+" · "+("局域网" if link.listener else "仅本机")+"\n"+(notices.status or host.privacy_status()))[:123]
+                    if not shell.Shell_NotifyIconW(1,c.byref(icon)):
+                        shell.Shell_NotifyIconW(0,c.byref(icon))
+                        icon.uVersion=4
+                        shell.Shell_NotifyIconW(4,c.byref(icon))
+                    due=now+.35
+                while user.PeekMessageW(c.byref(msg),hwnd,0,0,1):
+                    user.DispatchMessageW(c.byref(msg))
+                while events:
+                    event=events.pop(0)
+                    if event in (0x203,0x401):show()
+                    elif event in (0x7b,0x205):popup(hwnd)
+        finally:
             notices.cancel.set()
-            app.quit()
-            return
-        if lan_server and (host.privacy or host.guest or not host.active() or time.monotonic() >= deadline):
-            disable()
-        toggle.setEnabled(not (host.privacy or host.guest))
-        quiet.setEnabled(not (host.privacy or host.guest))
-        notices.refresh()
-        status = name + (" · 局域网 HTTPS" if lan_server else " · 仅本机")
-        if notices.status and not (host.privacy or host.guest):
-            status += " · " + notices.status
-        info.setText(status)
-        tray.setToolTip(status + "\n" + host.sound.message + "\n" + host.privacy_status())
-
-    timer = QTimer()
-    timer.timeout.connect(refresh)
-    timer.start(300)
-    refresh()
-    if auto_open:
-        QTimer.singleShot(50, open_control)
-    try:
-        app.exec()
-    finally:
-        notices.cancel.set()
-        tray.hide()
-        disable()
+            shell.Shell_NotifyIconW(2,c.byref(icon))
+            user.DestroyIcon(icon.hIcon)
+            link.close()

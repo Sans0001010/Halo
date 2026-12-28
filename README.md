@@ -7,30 +7,31 @@
 
 ![晨光山谷](web/valley.svg)
 
-Halo 0.6 是一个本地开发版。[Windows 桌面应用](docs/windows-native.md) 采用 WinUI 3、Fluent 2 与 Rust 核心，扩展工具使用 Qt，[iPhone 随身端](ios/README.md) 使用 SwiftUI。两端的界面都由应用控件绘制。Python 主机在电脑上处理晨报、语音、音箱档案和授权。手机配对后可以遥控试听、调音、停止和保存，另行授权后可以共享普通待办。
+Halo 0.6 是一个本地开发版。[Windows 桌面应用](docs/windows-native.md) 采用 WinUI 3、Fluent 2 与 Rust 核心，个人版和无声版共用同一个程序，[iPhone 随身端](ios/README.md) 使用 SwiftUI。两端的界面都由应用控件绘制。Python 主机在电脑上处理晨报、语音、音箱档案和授权。手机配对后可以遥控试听、调音、停止和保存，另行授权后可以共享普通待办。
 
 ## 从对话开始
 
-配置好本机运行环境后，双击 `Start.cmd` 或 `release\HaloFluent\Halo.exe`。要先体验应用内提醒，可用 `Demo.cmd` 打开独立无声版，在对话里输入「十秒后提醒我喝水」。无需模型或云账户。
+配置好本机运行环境后，双击 `Start.cmd` 或 `release\HaloDuplex\Halo.exe`。要先体验应用内提醒，可用 `Demo.cmd` 打开独立无声版，在对话里输入「十秒后提醒我喝水」。无需模型或云账户。
 
 - 输入「明天下午三点提醒我去拿快递」「每隔两个小时提醒我起来活动一下」或「记住我喜欢早上散步」。提醒卡片可直接完成、稍后或选择「今天别催」。[主动提醒与记忆](docs/attention.md)说明了追问、过期、记忆分享和遗忘规则。
-- 打开「设置 → 主动提醒与记忆」，查看当前情境及投递记录。个人版可授权 Windows 静音通知和电脑使用状态。允许判断电脑状态后，还可开启语音提醒和日间问候。这四项默认关闭。仅在已试听并保存的音箱档上外放。另行开启「由 GPT 决定时机与话题」后，可在关窗时判断是否发起问候。
-- 输入框留空时点「语音通话」，授权后按轮次交谈。回答时暂停收音，切到后台会结束。音箱未就绪时可只看字幕。语音通话只做问答。
+- 打开「设置 → 主动提醒与记忆」，管理联系偏好。在「设置 → 更多工具 → 提醒记录」查看投递情况。个人版可授权 Windows 静音通知和电脑使用状态。允许判断电脑状态后，还可开启语音提醒和日间问候。这四项默认关闭。仅在已试听并保存的音箱档上外放。另行开启「由 GPT 决定时机与话题」后，可在关窗时判断是否发起问候。
+- 输入框留空时点「语音通话」，开始后，Halo 在前台听你说话。回答过程中可以直接插话，切到后台会结束。音箱未就绪时只显示字幕。语音通话只做问答。
 - 「设置 → GPT 与语音」可启用 [OpenAI 文字问答和实时语音](docs/gpt.md)。可选择沿用平台额度控制和本机月度预算，或手动核对余额。GPT 文字工具可提出建议，须在对话中另行确认。每条长期记忆默认仅保存在本机。
 
 要试声音控制，点输入框左下角的加号，选「声音与手机」。关掉窗口后主机仍在托盘运行。如需停止提醒和主机，选择托盘的「停止并退出」。详见[使用和构建说明](docs/windows-native.md)。
 
 ## 首次配置无声演示
 
-在 Windows 11 x64 上使用 Python 3.13。核对[依赖](requirements.txt) 后可在项目目录使用独立虚拟环境。以下命令会安装桌面窗口和托盘使用的 PySide6，并启动无声版。可选的模型、HTTPS 和测试依赖另见下文。
+在 Windows 11 x64 上使用 Python 3.13。核对[依赖](requirements.txt) 后可在项目目录使用独立虚拟环境。先按[构建说明](docs/windows-native.md)配置 Rust、.NET 与 Windows App Runtime。以下命令会创建虚拟环境，安装图标打包依赖，构建应用并启动无声版。可选的模型、HTTPS 和测试依赖另见下文。
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install PySide6==6.9.2
+.\.venv\Scripts\python.exe -m pip install Pillow==10.4.0
+.\.venv\Scripts\python.exe -B -X utf8 tools/build_windows.py
 .\.venv\Scripts\python.exe -B -X utf8 house.py start --demo
 ```
 
-无声版使用 Qt。个人版先按[Windows 构建说明](docs/windows-native.md)编译 Rust 核心、WinUI 3 应用和 Qt 扩展工具。打包后的客户端仍需要项目里的 Python 主机和本地运行环境。
+无声版从「设置 → 演示中心」进入晨报和情境演练。打包后的客户端仍需要项目里的 Python 主机和本地运行环境。
 
 | 操作 | 在配置好依赖的环境下使用 |
 |---|---|
@@ -39,7 +40,7 @@ python -m venv .venv
 | 使用指定 Python | `python -B -X utf8 house.py start`，另有 `status`、`restart` 和 `stop`，演示版追加 `--demo` |
 | 备份和恢复 | 停止后运行 `python house.py backup`，随后可用 `python house.py restore --from-backup 备份编号 --slot check1` 恢复到全新副本 |
 
-个人版只监听回环地址的 8865 端口，演示版为 8866。授权入口由托盘打开。Windows 默认输出必须是本人核对的外放音箱。初次试听从应用音量 3% 开始，不解除系统静音。若耳机和音箱共享物理插孔，系统可能无法区分，务必先核对实际接线。
+个人版只监听回环地址的 8865 端口，演示版为 8866。局域网授权入口在「声音与手机 → 手机配对」。Windows 默认输出必须是本人核对的外放音箱。初次试听从应用音量 3% 开始，不解除系统静音。若耳机和音箱共享物理插孔，系统可能无法区分，务必先核对实际接线。
 
 ## 运行 iPhone 原生应用
 

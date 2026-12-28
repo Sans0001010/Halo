@@ -35,6 +35,6 @@ public sealed partial class MainWindow{
             catch{Toast("密钥未保存，Windows 加密失败。");}
         })));
         Link("\uE767","声音与手机");
-        Link("\uE8A5","费用记录与高级设置",()=>Aux("gpt"));
+        Link("\uE8A5","费用明细");
     }
 }

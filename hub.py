@@ -58,7 +58,7 @@ class Workspace:
             return '隐私模式 · 采集已禁用'
         if self.guest:
             return '访客模式 · 私人信息已隐藏'
-        return '前台语音授权中' if self.listen_ticket else '无语音会话 · 摄像头未接入'
+        return '前台语音授权中' if self.listen_ticket or self.cloud.monitoring() else '无语音会话 · 摄像头未接入'
 
     def routine(self):
         now = time.monotonic()
@@ -80,19 +80,21 @@ class Workspace:
             self.desktop_seen = time.monotonic()
             view.update(attention={} if self.guest or self.privacy else self.attention.view(view["audio"]),
                         gpt={} if self.guest or self.privacy else self.cloud.view(),
-                        writer={} if self.guest or self.privacy else self.writer.view(),
+                        writer={} if self.guest or self.privacy else dict(self.writer.view(),interrupted=self.cloud.interrupted_local),
                         senses=self.senses.view('desktop'),
                         platform={} if self.guest else self.platform.view('desktop'))
         actual = 'desktop' if role == 'desktop' else 'companion'
         view.update(life=self.life.view(actual), role=actual, speech=dict(
             available=self.recognizer.available and not self.demo and not self.privacy and not self.guest,
             ready=bool(getattr(self.sound.voice,'mandarin',None)),
-            active=bool(self.listen_ticket) or self.transcribing, privacy=self.privacy, guest=self.guest,
+            active=bool(self.listen_ticket) or self.transcribing or self.cloud.monitoring(), privacy=self.privacy, guest=self.guest,
             call_supported=role == 'desktop'))
 
     def check_audio_policy(self, action):
         if (self.guest or self.privacy) and action in {'preview','issue','approve','reply','answer','arm','save','preset','select','default'}:
             raise Denied("隐私或访客模式已阻止外放和配对。")
+        if action in ('preview','reply') and self.cloud.monitoring():
+            raise Denied("通话中，请先挂断。")
         if (self.listen_ticket or self.transcribing or self.cloud.job['busy']) and action in {'preview','reply','answer'}:
             raise Denied("前台语音正在进行，已暂停外放。")
 
@@ -117,6 +119,9 @@ class Workspace:
             return result
         if self.guest:
             raise Denied('访客模式已隐藏私人信息。')
+        if name=="attention" and action.startswith("lan_"):
+            require(hasattr(self,"private_link"),"此主机未启动局域网控制器。")
+            return self.private_link.act(action[4:],params)
         if name == 'attention':
             return self.attention.act(action, params)
         if actual == 'desktop' and action in ('ask','chat','arm','add','record','task'):
@@ -159,6 +164,8 @@ class Workspace:
                 require(not self.transcribing, "本机正在识别，请稍后再试。")
                 self.stop(cancel_writer=False)
                 ticket = secrets.token_urlsafe(24)
+                self.cloud.voice_until=time.monotonic()+170
+                self.cloud.interrupted_local=None
                 self.listen_ticket = token, ticket, time.monotonic()+20
                 return {"ticket":ticket}
             if action in ('reply', 'answer') and actual == 'desktop':

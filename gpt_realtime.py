@@ -100,7 +100,7 @@ def _check_session(effective):
     _require(re.fullmatch(re.escape(MODEL) + r"(?:-\d{4}-\d\d-\d\d)?", effective["model"]))
 
 
-def _meter(raw):
+def _meter(raw, *, interrupted=False):
     """Micro-USD rounded up once. Count cached tokens at full price for safety."""
     def count(obj, key):
         n = obj[key]
@@ -109,19 +109,19 @@ def _meter(raw):
 
     total = count(raw, "total_tokens")
     usage = {"total_tokens": total}
-    tenths = 0
-    # Rates are tenths of micro-USD per token, i.e. dollars per 10M tokens.
-    for stream, audio_rate, text_rate in (("input", 100, 6), ("output", 200, 24)):
+    for stream in ("input", "output"):
         n = count(raw, stream + "_tokens")
-        _require(n > 0)
+        _require(n > 0 or (interrupted and stream=="output"))
         details = raw[stream + "_token_details"]
         a, t = count(details, "audio_tokens"), count(details, "text_tokens")
-        _require(a > 0 and a + t <= n and details.get("image_tokens", 0) == 0)
-        # Unspecified residuals (including reasoning) use the higher rate.
-        tenths += (n - t) * audio_rate + t * text_rate
+        _require((a > 0 or (interrupted and stream=="output")) and a + t <= n and details.get("image_tokens", 0) == 0)
         usage[stream + "_tokens"] = n
         usage[stream + "_token_details"] = {"audio_tokens": a, "text_tokens": t}
-    cost = (tenths + 9) // 10
+    import halo_core
+    try:
+        cost = halo_core.call("quote", kind="voice", usage=usage, interrupted=interrupted)
+    except halo_core.CoreError:
+        raise RealtimeError("语音费用回执无效。") from None
     _require(total == usage["input_tokens"] + usage["output_tokens"])
     _require(usage["output_tokens"] <= MAX_OUTPUT_TOKENS and cost <= RESERVE_MICROS)
     return usage, cost
@@ -161,6 +161,17 @@ class RealtimeTurn:
         self._socket = None
         self._used = False
         self._deadline = 0.0
+        self._interrupted = threading.Event()
+        self._cancel_response = None
+
+    def interrupt(self):
+        # Stop generation, but keep the WebSocket open for the usage receipt.
+        self._interrupted.set()
+        with self._lock:
+            send,self._cancel_response = self._cancel_response,None
+        if send:
+            try: send()
+            except Exception: pass
 
     def _release(self):
         with self._lock:
@@ -315,13 +326,23 @@ class RealtimeTurn:
         })
         response_id = expect("response.created")["response"]["id"]
         _require(type(response_id) is str and response_id)
+        with self._lock:
+            self._cancel_response=lambda:send("response.cancel",response_id=response_id)
+        if self._interrupted.is_set():
+            self.interrupt()
         size = 0
         transcript = ""
         transcript_done = audio_done = False
         for kind, event in stream:
             if kind == "response.done":
                 response = event["response"]
-                _require(response["id"] == response_id and response["status"] == "completed")
+                with self._lock:
+                    self._cancel_response=None
+                _require(response["id"]==response_id)
+                if self._interrupted.is_set() and response["status"] in ("cancelled","completed"):
+                    usage,cost=_meter(response["usage"],interrupted=True)
+                    return dict(text="",usage=usage,cost_micros=cost,audio_ms=0,interrupted=True)
+                _require(response["status"] == "completed")
                 _require(audio_done and transcript_done and size and transcript.strip())
                 usage, cost = _meter(response["usage"])
                 return {"text": transcript.strip(), "usage": usage, "cost_micros": cost,
@@ -334,7 +355,7 @@ class RealtimeTurn:
                 size += len(chunk)
                 _require(chunk and not len(chunk) % 2 and size <= MAX_OUTPUT_SECONDS * 48000)
                 self._check()
-                on_audio(chunk)
+                if not self._interrupted.is_set(): on_audio(chunk)
             elif kind == "response.output_audio.done":
                 _require(not audio_done)
                 audio_done = True
@@ -343,7 +364,7 @@ class RealtimeTurn:
                 transcript_done = kind.endswith(".done")
                 value = event["transcript"] if transcript_done else transcript + event["delta"]
                 _require(type(value) is str and len(value) <= 4096 and key not in value and not _SECRET.search(value))
-                if on_text and value.startswith(transcript) and len(value) > len(transcript):
+                if not self._interrupted.is_set() and on_text and value.startswith(transcript) and len(value) > len(transcript):
                     self._check()
                     on_text(value[len(transcript):])
                 transcript = value

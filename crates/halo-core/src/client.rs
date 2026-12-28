@@ -1,4 +1,4 @@
-//! Desktop view models. Never pass untrusted HTML to the Qt renderer.
+//! Desktop view models. Never pass untrusted HTML to the desktop renderer.
 use serde_json::{Value, json};
 use std::fmt::Write;
 fn escape(s: &str) -> String {

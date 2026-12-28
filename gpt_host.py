@@ -26,6 +26,50 @@ class GPTService:
         self.running = None
         self.has_ws = find_spec("websocket") is not None
         self.failed = False
+        self.voice_until=0
+        self.monitor_seen=0
+        self.interrupted_local=None
+
+    def monitoring(self):
+        now=time.monotonic()
+        return now<self.voice_until and now-self.monitor_seen<1.2
+
+    def overlap(self, token, epoch, uid, pcm):
+        import halo_core
+        import struct
+        h=self.host
+        with h.lock:
+            require(not h.demo and not h.guest and not h.privacy and h.active()
+                    and not h.closing.is_set() and equals(token,h.desktop) and equals(epoch,h.epoch)
+                    and time.monotonic()<self.voice_until and time.monotonic()-h.desktop_seen<3.5
+                    and type(pcm) is bytes and len(pcm)==1920,"通话已结束。")
+            local=uid.startswith("local-")
+            if local:
+                w=h.writer.view()
+                generation=w["generation"]
+                require(uid=="local-"+str(generation) or self.interrupted_local==uid)
+                job={"busy":w["busy"],"play_id":h.answer_run,"interrupted":self.interrupted_local==uid}
+            else:
+                job=self.job
+                require(uid and uid==job["id"] and not job.get("error"))
+            playing=bool(job["play_id"] and job["play_id"]==h.sound.run_id and h.sound.cancel)
+            if h.sound.cancel and not playing:
+                raise ValueError("音频通道已变化。")
+            if job["play_id"] and h.sound.state=="failed":
+                raise ValueError("外放设备已变化。")
+            filtered=halo_core.call("barge",id=epoch+uid,playing=playing,pcm=struct.unpack("<960h",pcm))
+            self.monitor_seen=time.monotonic()
+            busy=playing or job["busy"]
+            if filtered["onset"] and busy and not job.get("interrupted"):
+                if playing:h.sound.stop()
+                if local:
+                    self.interrupted_local=uid
+                    if w["busy"]:h.writer.stop()
+                else:
+                    job.update(interrupted=True,text="")
+                    if self.running and self.running[0] is job:
+                        threading.Thread(target=self.running[2].interrupt,daemon=True,name="HaloBarge").start()
+            return dict(pcm=filtered["pcm"],busy=busy,interrupted=bool(job.get("interrupted") or self.interrupted_local==uid))
 
     def view(self):
         state = self.budget.view()
@@ -57,7 +101,7 @@ class GPTService:
 
     def act(self, action, params):
         h = self.host
-        if h.demo or h.guest or h.privacy:
+        if (h.demo and action!="plan") or h.guest or h.privacy:
             raise Denied("当前模式不允许使用 GPT。")
         if action == "cancel" and not params:
             self.stop()
@@ -67,7 +111,7 @@ class GPTService:
         require(not self.running and not h.listen_ticket and not h.transcribing,
                 "请先结束当前语音或问答。")
         if action == "plan":
-            # No request or side effect. WinUI and Qt share the same command boundaries.
+            # No request or side effect. The planner only reports which command would run.
             from life import chat_command, QUIET, STOP, _normalized
             from reminder_rules import assistant_command
             import re
@@ -75,7 +119,7 @@ class GPTService:
             require(set(params)=={"text","last","day","waiting","follow","question","cloud"})
             q=params["text"]
             require(type(q) is str and 0<len(q)<=2048)
-            cloud=self.budget.view()["enabled"]
+            cloud=not h.demo and self.budget.view()["enabled"]
             require(params["cloud"] is cloud,"模型已更改，请重新确认。")
             require(not re.search(r"(?i)sk-[a-z0-9_-]{8,}|\bauthorization\s*[:：]|\bbearer\s+\S+",q),
                     "请移除密钥，在设置中填写。")
@@ -83,8 +127,9 @@ class GPTService:
             missing=(re.fullmatch(r"[1-9]\d{0,2}分钟后提醒我[。！!？?]?",q)
                      and not any(t["active"] for t in h.life.view("desktop")["tasks"]))
             direct=bool(assistant_command(q) or follow or missing)
-            result=halo_core.call("route",**params,command=bool(direct or chat_command(q,cloud=cloud)),
+            result=halo_core.call("route",**params,private=h.demo,command=bool(direct or chat_command(q,cloud=cloud)),
                                     direct=direct,available=self.view()["text_ready"])
+            if h.demo and direct:result["mode"]="direct"
             result["use_question"]=follow
             h.attention.last_input=h.life.clock()
             return result
@@ -142,6 +187,7 @@ class GPTService:
         route = None if params["captions"] else self._output()
         h.stop(cancel_writer=False)
         ticket = secrets.token_urlsafe(24)
+        self.voice_until=time.monotonic()+105
         h.listen_ticket = token, ticket, time.monotonic()+20, (route, context)
         return {"ticket": ticket}
 
@@ -213,12 +259,12 @@ class GPTService:
         def on_text(delta):
             with h.lock:
                 guard()
-                work["text"] += delta
+                if not work.get("interrupted"):work["text"] += delta
 
         def on_audio(chunk):
             with h.lock:
                 guard()
-                if stream is None:
+                if stream is None or work.get("interrupted"):
                     return
                 stream.feed(chunk)
                 if not work["play_id"]:
@@ -273,6 +319,8 @@ class GPTService:
                     error = (detail or "请检查密钥、网络和官方余额。") + "费用未核实，已保留本轮预留额并暂停。"
                 elif cancel.is_set():
                     error = "本次请求已停止。"
+                elif voice and work.get("interrupted"):
+                    answer=""
                 elif work.get("decision"):
                     if tool or epoch!=h.epoch:
                         error="本次判断失效。"
