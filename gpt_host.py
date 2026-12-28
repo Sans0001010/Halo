@@ -1,5 +1,7 @@
 """Desktop-only GPT operations. Admission and state changes run under Host.lock."""
 import base64
+import json
+import dialogue
 from importlib.util import find_spec
 import secrets
 import threading
@@ -82,7 +84,7 @@ class GPTService:
             state.update(ready=False, reason="本次余额确认即将到期，请重新核对。")
         elif state["ready"] and available < gpt_text.RESERVE_MICROS:
             state.update(ready=False, reason="已核实余额或本月预算不足一次预留。")
-        state.update(busy=self.running is not None, assessing=bool(self.running and "decision" in self.running[0]), chat=self.chat.copy(), job=self.job.copy(),
+        state.update(dialogue="gpt-flow",busy=self.running is not None, assessing=bool(self.running and "decision" in self.running[0]), chat=self.chat.copy(), job=self.job.copy(),
                      text_ready=state["ready"], voice_ready=state["ready"] and self.has_ws
                      and available >= gpt_realtime.RESERVE_MICROS)
         if state["ready"] and not state["voice_ready"]:
@@ -123,6 +125,12 @@ class GPTService:
             require(params["cloud"] is cloud,"模型已更改，请重新确认。")
             require(not re.search(r"(?i)sk-[a-z0-9_-]{8,}|\bauthorization\s*[:：]|\bbearer\s+\S+",q),
                     "请移除密钥，在设置中填写。")
+            if cloud:
+                # No reminder parser, local command classifier or weather grammar before GPT.
+                result=halo_core.call("route",text=q,cloud=True,available=self.view()["text_ready"])
+                result["use_question"]=False
+                h.attention.last_input=h.life.clock()
+                return result
             follow=bool(params["question"]) and _normalized(q) not in STOP | QUIET and not assistant_command(q)
             missing=(re.fullmatch(r"[1-9]\d{0,2}分钟后提醒我[。！!？?]?",q)
                      and not any(t["active"] for t in h.life.view("desktop")["tasks"]))
@@ -159,7 +167,13 @@ class GPTService:
             h.attention.review = None
             body = gpt_text.payload(params["text"], params.get("context", []),
                                     tools=h.attention.options["tools"],
-                                    memory=h.attention.shared(), now=h.life.clock())
+                                    memory=h.attention.shared(), now=h.life.clock(),agent=True,
+                                    automatic=h.attention.options["direct_actions"])
+            signals=h.attention.companion.foreground()
+            if signals:
+                body["instructions"]+=" halo_context 是已授权的目标与粗略互动统计，仅作参考，不推断情绪，不提统计来源。"
+                body["input"].insert(0,dict(role="user",content=json.dumps(
+                    {"halo_context":signals},ensure_ascii=False,separators=(",",":"))))
             opener=h.attention.companion.follow(params.get("opener"))
             if opener:
                 body["input"].insert(-1,dict(role="assistant",content=opener))
@@ -183,7 +197,7 @@ class GPTService:
         context = []
         if (params["previous"] and self.job["id"] == params["previous"]
                 and not self.job["error"] and self.job["text"]):
-            context = [self.job["text"]]
+            context = [self.job.get("spoken") or self.job["text"]]
         route = None if params["captions"] else self._output()
         h.stop(cancel_writer=False)
         ticket = secrets.token_urlsafe(24)
@@ -221,6 +235,9 @@ class GPTService:
         require(not self.running and state["voice_ready" if voice else "text_ready"], state["reason"])
         cancel = threading.Event()
         client = (gpt_realtime.RealtimeTurn if voice else gpt_text.TextTurn)(cancel)
+        if voice:
+            client.propose=self.host.attention.options["tools"]
+            client.automatic=client.propose and self.host.attention.options["direct_actions"]
         maximum = (gpt_realtime if voice else gpt_text).RESERVE_MICROS
         ticket = self.budget.reserve(maximum, "voice" if voice else "text")
         work = dict(_empty(), id=secrets.token_hex(16), busy=True)
@@ -293,9 +310,12 @@ class GPTService:
                     raise InterruptedError()
             if voice:
                 result = client.run(ticket.key, payload, on_audio, context=context, on_text=on_text)
+                tool=result.get("tool")
             else:
                 result = client.run(ticket.key, payload, on_text)
                 tool = result.get("tool")
+                if result.get("blocked"):
+                    work["local_only"]=True
             amount, answer = result["cost_micros"], result["text"]
         except gpt_text.TextError as exc:
             code = exc.args[0] if exc.args else None
@@ -315,6 +335,7 @@ class GPTService:
                 except ValueError:
                     self.failed = True
                 error = ""
+                weather_plan = None
                 if self.failed or amount is None:
                     error = (detail or "请检查密钥、网络和官方余额。") + "费用未核实，已保留本轮预留额并暂停。"
                 elif cancel.is_set():
@@ -324,13 +345,34 @@ class GPTService:
                 elif work.get("decision"):
                     if tool or epoch!=h.epoch:
                         error="本次判断失效。"
+                elif tool and voice:
+                    try:
+                        guard()
+                        require(client.propose and h.attention.options["tools"] and self.job is work and h.active())
+                        with h.life._lock:
+                            answer=dialogue.apply_or_review(h.attention,work,tool,None,
+                                automatic=client.automatic and time.monotonic()-h.desktop_seen<3.5)
+                        if work.get("review"):
+                            self.voice_until=0
+                            self.monitor_seen=0
+                            if work["play_id"]==sound.run_id and work["play_id"]:sound.stop()
+                    except (ValueError, KeyError, TypeError, InterruptedError):
+                        error="语音提议未通过安全核对，未执行。"
                 elif tool and not voice:
                     try:
                         guard()
-                        work["review"] = h.attention.suggest_tool(tool, payload["input"][-1]["content"])
-                        answer = work["review"]["preview"]
+                        require(h.attention.options["tools"] and self.chat is work and h.epoch==epoch and h.active()
+                                and "tools" in payload)
+                        if tool["name"]=="weather":
+                            import weather
+                            weather_plan=weather.from_gpt(tool,payload,h)
+                        else:
+                            with h.life._lock:
+                                answer=dialogue.apply_or_review(h.attention,work,tool,payload,
+                                    automatic=h.attention.options["direct_actions"] and
+                                        "action_scope" in payload["tools"][0]["parameters"]["properties"])
                     except (ValueError, KeyError, TypeError, InterruptedError):
-                        answer = "这项提议无法核实，没有执行。请明确指出要处理的内容和时间。"
+                        answer = "未执行 · 请核对目标、时间和工具权限。"
                         work["local_only"] = True
                 elif not answer:
                     error = "本次未返回可显示的回答。"
@@ -343,5 +385,10 @@ class GPTService:
                     error=""
                 work.update(busy=False, text="" if error else answer, error=error)
                 self.running = None
+                if weather_plan:
+                    try:
+                        weather.start(self,{"text":payload["input"][-1]["content"]},approved=weather_plan,existing=work)
+                    except ValueError:
+                        work.update(busy=False,text="",error="天气查询已暂停，请检查授权。")
                 if work.get("decision"):
                     h.attention.companion.finish(work["decision"],work["text"])

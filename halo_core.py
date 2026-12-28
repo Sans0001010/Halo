@@ -14,7 +14,7 @@ class CoreError(ValueError):
 def _load():
     root=Path(__file__).resolve().parent
     paths=([Path(sys._MEIPASS)/"halo_core.dll"] if getattr(sys,"frozen",False) else [
-        root/"release"/"HaloDuplex"/"halo_core.dll",
+        root/"release"/"HaloFlow"/"halo_core.dll",
         root/"build"/"halo-core"/"release"/"halo_core.dll",
         root/"crates"/"halo-core"/"target"/"release"/"halo_core.dll"])
     for path in paths:

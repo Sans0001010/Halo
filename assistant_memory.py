@@ -8,7 +8,7 @@ from life import clean, key, need, SENSITIVE
 from reminder_rules import SECRET, REMEMBER, RECALL, create, summary
 
 DEFAULTS = dict(enabled=True, context=False, notifications=False, checkins=False, voice=False, tools=True,
-                smart=False,weather=False,location=False)
+                smart=False,weather=False,location=False,direct_actions=False)
 
 
 def data(d):
@@ -80,6 +80,9 @@ class OwnerActions:
         self.review = None
         if not p["allow"]:
             return {"reply": "没有执行这次建议。"}
+        if item.get("agent"):
+            import dialogue
+            return dialogue.execute(self,item,d,a,now)
         name, args = item["name"], item["args"]
         if name == "create_reminder":
             plan = item["plan"]

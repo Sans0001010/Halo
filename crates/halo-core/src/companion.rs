@@ -1,4 +1,4 @@
-//! Minimise context before the model call. No transcript, task or raw activity log.
+//! Only approved goals, selected memories and coarse activity counts enter GPT context.
 use chrono::{Local, TimeZone, Timelike};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -107,6 +107,12 @@ impl History {
     }
 }
 
+pub fn habits(v: &Value) -> Result<Value, &'static str> {
+    let (day, p, _) = moment(stamp(v))?;
+    let h = History::read(v, day)?;
+    Ok(json!({"时段":PERIODS[p],"过去14天":h.summary()}))
+}
+
 pub fn learn(v: &Value) -> Result<Value, &'static str> {
     let now = stamp(v);
     let (day, p, _) = moment(now)?;
@@ -205,6 +211,26 @@ pub fn consider(v: &Value) -> Result<Value, &'static str> {
             return Err(INVALID);
         }
     }
+    let mut instructions = PROMPT.to_owned();
+    if let Some(goal) = v.get("approved_goal").filter(|x| x.is_object()) {
+        let title = goal["title"].as_str().ok_or(INVALID)?;
+        let progress = goal["progress"].as_str().ok_or(INVALID)?;
+        let end = goal["until"]
+            .as_i64()
+            .filter(|&t| t > now && t <= now + 31 * 86400)
+            .ok_or(INVALID)?;
+        if title.is_empty()
+            || title.chars().count() > 80
+            || progress.chars().count() > 100
+            || title.chars().chain(progress.chars()).any(char::is_control)
+        {
+            return Err(INVALID);
+        }
+        signals["机主确认的跟进"] =
+            json!({"目标":title,"最近主动告知的进展":progress,"剩余分钟":(end-now)/60});
+        instructions=instructions.replace("避免督促、","避免指责、").replace("现在是你决定要不要主动开口的机会。",
+            "机主委托你跟进一个具体目标。结合截止时间、已知进展和习惯，决定现在是安静等待还是自然地关心进展、给一点实际帮助。开口就围绕此目标，topic 选计划或回顾。不要假装看到了实际进度。");
+    }
     h.last = now;
     h.checks += 1;
     h.next = now + 900;
@@ -212,7 +238,7 @@ pub fn consider(v: &Value) -> Result<Value, &'static str> {
         "type":"object","additionalProperties":false,"required":["action","topic","message","next_minutes"],
         "properties":{"action":{"type":"string","enum":["talk","wait"]},"message":{"type":"string"},
         "topic":{"type":"string","enum":TOPICS},"next_minutes":{"type":"integer"}}}});
-    Ok(json!({"history":h,"prompt":format!("{PROMPT}{signals}"),"format":schema}))
+    Ok(json!({"history":h,"prompt":format!("{instructions}{signals}"),"format":schema}))
 }
 
 #[derive(Serialize, Deserialize)]

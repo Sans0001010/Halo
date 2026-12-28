@@ -141,6 +141,32 @@ class HostGPTTests(unittest.TestCase):
             with self.assertRaises((ValueError, Denied)):
                 frame(pcm)
 
+    def test_delegated_voice_task_does_not_interrupt_the_call(self):
+        self.enable()
+        self.act("set",dict(key="direct_actions",value=True),"attention")
+        self.voice.return_value=dict(text="好的",cost_micros=500,tool=dict(name="add_task",
+            args=dict(title="画草图",reply="草图加进清单了。",action_scope="direct")))
+        self.submit(self.arm())
+        job=self.finish()["job"]
+        self.assertTrue(job["executed"])
+        self.assertNotIn("review",job)
+        self.assertGreater(self.cloud.voice_until,time.monotonic())
+        self.assertEqual(self.h.life.view("desktop")["tasks"][0]["title"],"画草图")
+        self.arm(previous=job["id"])
+        self.assertEqual(self.h.listen_ticket[3][1],["草图加进清单了。"])
+
+    def test_voice_call_seals_mic_and_requires_owner_review_before_write(self):
+        self.enable()
+        self.voice.return_value=dict(text="确认",cost_micros=500,tool=dict(name="add_task",
+            args=dict(title="画草图",reply="放进待办怎么样？")))
+        self.submit(self.arm())
+        review=self.finish()["job"]["review"]
+        self.assertFalse(self.h.life.view("desktop")["tasks"])
+        self.assertFalse(self.cloud.monitoring())
+        self.assertEqual(self.cloud.voice_until,0)
+        self.act("resolve",dict(id=review["id"],allow=True),"attention")
+        self.assertEqual(self.h.life.view("desktop")["tasks"][0]["title"],"画草图")
+
     def test_only_desktop_and_no_plain_key_in_state_or_files(self):
         h = self.h
         with self.assertRaises(Denied):

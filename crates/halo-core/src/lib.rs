@@ -24,6 +24,7 @@ fn dispatch(v: &Value) -> Result<Value, &'static str> {
         Some("navigation") => Ok(client::navigation(v["demo"] == true)),
         Some("quote") => receipt::quote(v),
         Some("barge") => duplex::evaluate(v),
+        Some("habits") => companion::habits(v),
         Some("learn") => companion::learn(v),
         Some("consider") => companion::consider(v),
         Some("validate") => companion::validate(v),

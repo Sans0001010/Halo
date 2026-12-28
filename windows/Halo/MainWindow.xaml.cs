@@ -222,8 +222,8 @@ public sealed partial class MainWindow : Window {
         if(voiceOn && (old.B("cloud")!=Cloud || !d.B("voice_ready")&&Cloud&&!d.B("busy")))EndCall();
         var sharing=Shared();
         foreach(var t in threads.SelectMany(t=>t.Turns))
-            if(t.Mode=="gpt"&&!t.Shared.IsSubsetOf(sharing)) t.Mode="revoked";
-        Engine.Text=Demo?"无声演示":Cloud?"GPT":"本机";
+            if(t.ModelContext!=""&&!t.Shared.IsSubsetOf(sharing)){t.Mode="revoked";t.ModelContext="";t.Review=null;}
+        Engine.Text=Demo?"无声演示":Cloud?"GPT":"连接 GPT";
         int n=d.Rows("tasks").Count();Count.Text=n>0?n.ToString():"";
         StopAudio.Visibility=Playing?Show:Hide;
         if(first){Render();Enter(Welcome,12);Breathe();InputFocus();}

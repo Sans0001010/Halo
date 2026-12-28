@@ -34,6 +34,7 @@ public sealed partial class MainWindow{
     async Task CallDialog(){
         if(!Active||modal!=null||pending!=null||voiceOn)return;
         if(Demo){await SilentCall();return;}
+        if(!Cloud){OpenPage("GPT 与语音");return;}
         bool cloud=Cloud;string route=RouteKey();
         var stack=Column(15);var bars=Row(6);bars.Height=90;bars.HorizontalAlignment=HorizontalAlignment.Center;
         var animations=new List<Action>();
@@ -85,6 +86,7 @@ public sealed partial class MainWindow{
             return Task.Run(()=>Core.Invoke(input));
         }
         void VerifyMic(){
+            if(cloud&&state["job"]?["review"]!=null)return;
             if(monitor?.IsCompletedSuccessfully==true && !monitor.Result.B("buffered"))
                 throw new InvalidOperationException(monitor.Result.S("issue"));
         }
@@ -131,6 +133,13 @@ public sealed partial class MainWindow{
                     },50);
                     answer=state["job"].S("text");playId=state["job"].S("play_id");
                     interrupted=state["job"].B("interrupted");
+                    if(!interrupted&&state["job"]?["review"] is JsonNode review){
+                        // Host sealed the microphone grant with this one-time proposal.
+                        // A general playback stop would invalidate the review epoch.
+                        voiceOn=false;session++;Cut();modal?.Hide();
+                        Append(new Turn(q,"voice_proposal"){Reply=review.S("preview"),Review=review,Shared=Shared()});
+                        return;
+                    }
                     if((!interrupted&&answer=="")||state["job"].S("error")!="")throw new InvalidOperationException(state["job"].S("error"));
                 }else{
                     q=result.S("transcript").Trim();
@@ -149,7 +158,7 @@ public sealed partial class MainWindow{
                 Check();
                 if(!interrupted){
                     subtitle.Text=answer;
-                    if(captions){
+                    if(captions||(cloud&&(state["job"].B("executed")||state["job"].B("needs_detail"))&&playId=="")){
                         if(playId!="")throw new OperationCanceledException();
                         status.Text="字幕";
                     }else{

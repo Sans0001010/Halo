@@ -177,7 +177,7 @@ class ShellImage:
         from attention_windows import _bind
         user=c.WinDLL("user32")
         load=_bind(user,"LoadImageW",w.HANDLE,w.HINSTANCE,w.LPCWSTR,w.UINT,c.c_int,c.c_int,w.UINT)
-        path=Path(__file__).parent/"release"/"HaloDuplex"/"Halo.ico"
+        path=Path(__file__).parent/"release"/"HaloFlow"/"Halo.ico"
         image=load(None,str(path),1,32,32,16) if path.is_file() else None
         if not image:
             icon=_bind(user,"LoadIconW",w.HICON,w.HINSTANCE,c.c_void_p)(None,32512)

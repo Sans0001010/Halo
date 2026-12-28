@@ -71,14 +71,31 @@ def _pcm24(pcm: bytes) -> bytes:
     return out.tobytes()
 
 
-def _session():
+def voice_tools(automatic=False):
+    from dialogue import FIELDS,DIRECT_FIELDS
+    from gpt_tools import schemas
+    # Never pass a voice-derived location to an external weather service.
+    items=schemas({k:v for k,v in (DIRECT_FIELDS if automatic else FIELDS).items() if k!="weather"})
+    for item in items:
+        item.pop("strict")
+    return items
+
+
+def _session(propose=False,automatic=False):
     # 3,000 conversation tokens at worst input price + 512 at worst output
     # price = 40,240 micro-USD. The remaining 9,760 cover the fixed short text
     # instructions and framing. This is a local reserve, not a provider bill cap.
     return {
         "type": "realtime", "output_modalities": ["audio"],
-        "instructions": _INSTRUCTIONS,
-        "tools": [], "tool_choice": "none", "max_output_tokens": MAX_OUTPUT_TOKENS,
+        "instructions": (_INSTRUCTIONS if not propose else
+            "你是 Halo，自然简短地用中文接着聊。结合上一轮判断意图，追问时带上目标，别机械索要时间。"
+            "需要提醒、记忆、待办或主动监督时可以调用一个工具拟议，所有参数用字符串。"
+            "用 start_coaching 提议监督，沿用上一轮原始标题，日期不明先提议 today。仅当前用户语音能发起建议。"
+            + ("机主允许直接办理明确交代的普通待办、提醒、非敏感记忆与跟进。action_scope 填 direct，reply 简洁复述目标，方便用户接着说。"
+               "讨论、引用、否定、旁人声音或不明确时不要操作，直接口头追问必要条件。敏感变更只能填 review。"
+               "不要索取凭据，不要提前声称已完成。" if automatic else
+               "仅提议，不执行，等待机主在桌面核准。不要承诺已完成或索取凭据。")) ,
+        "tools": voice_tools(automatic) if propose else [], "tool_choice": "auto" if propose else "none", "max_output_tokens": MAX_OUTPUT_TOKENS,
         "reasoning": {"effort": "minimal"},
         "truncation": {"type": "retention_ratio", "retention_ratio": 0.8,
                        "token_limits": {"post_instructions": _INPUT_LIMIT}},
@@ -89,9 +106,16 @@ def _session():
     }
 
 
-def _check_session(effective):
+def _check_session(effective,propose=False,automatic=False):
     _require(effective["type"] == "realtime" and effective["output_modalities"] == ["audio"])
-    _require(effective["tools"] == [] and effective["tool_choice"] == "none")
+    if propose:
+        expected={v["name"]:v["parameters"] for v in voice_tools(automatic)}
+        tools=effective["tools"]
+        _require(len(tools)==len(expected) and effective["tool_choice"]=="auto"
+                 and all(t["type"]=="function" for t in tools)
+                 and {t["name"]:t["parameters"] for t in tools}==expected)
+    else:
+        _require(effective["tools"] == [] and effective["tool_choice"] == "none")
     _require(effective["max_output_tokens"] == MAX_OUTPUT_TOKENS)
     _require(effective["truncation"]["token_limits"]["post_instructions"] == _INPUT_LIMIT)
     incoming, outgoing = effective["audio"]["input"], effective["audio"]["output"]
@@ -161,6 +185,8 @@ class RealtimeTurn:
         self._socket = None
         self._used = False
         self._deadline = 0.0
+        self.propose=False
+        self.automatic=False
         self._interrupted = threading.Event()
         self._cancel_response = None
 
@@ -307,10 +333,10 @@ class RealtimeTurn:
             return event
 
         expect("session.created")
-        send("session.update", session=_session())
+        send("session.update", session=_session(self.propose,self.automatic))
         # Do not transmit history or audio before verifying the server's
         # effective settings. In particular, never allow an automatic reply.
-        _check_session(expect("session.updated")["session"])
+        _check_session(expect("session.updated")["session"],self.propose,self.automatic)
         for snippet in history:
             send("conversation.item.create", item={
                 "type": "message", "role": "assistant",
@@ -333,6 +359,9 @@ class RealtimeTurn:
         size = 0
         transcript = ""
         transcript_done = audio_done = False
+        call=None
+        arguments=""
+        sealed=False
         for kind, event in stream:
             if kind == "response.done":
                 response = event["response"]
@@ -343,13 +372,42 @@ class RealtimeTurn:
                     usage,cost=_meter(response["usage"],interrupted=True)
                     return dict(text="",usage=usage,cost_micros=cost,audio_ms=0,interrupted=True)
                 _require(response["status"] == "completed")
+                if call:
+                    import gpt_tools,dialogue
+                    outputs=[i for i in response["output"] if i["type"]=="function_call"]
+                    _require(sealed and len(outputs)==1)
+                    item=outputs[0]
+                    _require((item["id"],item["call_id"])==call and item["arguments"]==arguments
+                             and item["status"]=="completed" and item["name"]!="weather")
+                    usage,cost=_meter(response["usage"],interrupted=True)
+                    _require(usage["output_token_details"]["text_tokens"]>0)
+                    try:
+                        args=gpt_tools.loads(arguments)
+                        if not isinstance(args,dict) or ("action_scope" in args)!=self.automatic:
+                            raise ValueError()
+                        tool=dialogue.validated(item["name"],args,["voice"],voice=True)
+                    except ValueError:
+                        return dict(text="",usage=usage,cost_micros=cost,audio_ms=0)
+                    return dict(text=tool["args"]["reply"],tool=tool,usage=usage,cost_micros=cost,audio_ms=0)
                 _require(audio_done and transcript_done and size and transcript.strip())
                 usage, cost = _meter(response["usage"])
                 return {"text": transcript.strip(), "usage": usage, "cost_micros": cost,
                         "audio_ms": (size + 47) // 48}
 
             _require(event["response_id"] == response_id)
-            if kind == "response.output_audio.delta":
+            if kind in ("response.function_call_arguments.delta","response.function_call_arguments.done"):
+                _require(self.propose and not sealed)
+                identity=(event["item_id"],event["call_id"])
+                _require(all(type(x) is str and 1<=len(x)<=256 for x in identity))
+                _require(not call or call==identity)
+                call=identity
+                if kind.endswith(".delta"):
+                    arguments+=event["delta"]
+                    _require(len(arguments.encode())<=4096)
+                else:
+                    sealed=True
+                    _require(arguments==event["arguments"])
+            elif kind == "response.output_audio.delta":
                 _require(not audio_done)
                 chunk = base64.b64decode(event["delta"], validate=True)
                 size += len(chunk)

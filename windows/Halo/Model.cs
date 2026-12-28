@@ -20,13 +20,13 @@ public sealed partial class MainWindow{
     void ModelPage(){
         var money=state["budget"];
         bool has=money.B("has_key");
-        Add(Text(Cloud?"GPT":"本机模型",16,true));
+        Add(Text(Cloud?"GPT":"连接 GPT",16,true));
         if(Cloud&&!state.B("ready"))Add(Sub(state.S("reason"),13));
         if(money?["limit"]!=null)Add(Sub($"本月已用 {money.N("spent")/1e6:F4} 美元    预留 {money.N("reserved")/1e6:F2}    上限 {money.N("limit")/1e6:F0}",13));
         if(has&&(!Cloud||!money.B("provider")||!state.B("ready"))){
-            Add(Btn("使用 GPT",()=>Confirm("把你发送的问题和同一对话最近三轮 GPT 问答发给 OpenAI。沿用 Halo 月上限，无需手动核对余额，不自动充值。未核实的费用仍会预留。",async ()=>await Act("gpt","use_provider",new{confirmed=true})),true));
+            Add(Btn("使用 GPT",()=>Confirm("把你发送的对话（含提醒、任务和记忆请求）及同一对话最近三轮 GPT 问答发给 OpenAI。沿用 Halo 月上限，无需手动核对余额，不自动充值。未核实的费用仍会预留。",async ()=>await Act("gpt","use_provider",new{confirmed=true})),true));
         }
-        if(Cloud)Add(Btn("切换到本机",async ()=>{if(await Act("gpt","close"))Page(section);}));
+        if(Cloud)Add(Btn("停用 GPT",async ()=>{if(await Act("gpt","close"))Page(section);}));
         var box=new PasswordBox{PlaceholderText=has?"已保存项目密钥":"OpenAI API Key",MaxLength=4096,PasswordRevealMode=PasswordRevealMode.Hidden};
         Add(Two(box,Btn(has?"更换":"保存",()=>{
             string k=box.Password;box.Password="";

@@ -83,7 +83,17 @@ class AttentionMemoryTests(unittest.TestCase):
 
     def ask(self, question, proposal=None):
         # Real TextTurn, local fake transport. Never call a function on the provider.
-        stream = wire(events(*proposal)) if proposal else _event('response.output_text.delta', delta='收到。') + _done()
+        if proposal:
+            from dialogue import FIELDS
+            from gpt_tools import schemas
+            name,args=proposal
+            fields=dict(args,reply="把这个安排核对一下。")
+            if name=="create_reminder":fields["message"]="出去走一走吧。"
+            records=events(name,fields)
+            records[-1]["response"]["tools"]=schemas(FIELDS)
+            stream=wire(records)
+        else:
+            stream=_event('response.output_text.delta', delta='收到。') + _done()
         res = MagicMock(status=200)
         res.__enter__.return_value = res
         res.readline.side_effect = BytesIO(stream).readline
@@ -201,7 +211,9 @@ class AttentionMemoryTests(unittest.TestCase):
     def test_model_proposal_requires_local_confirmation_and_cannot_replay(self):
         self.enable()
         chat, sent = self.ask('帮我安排半小时后散步', ('create_reminder', dict(title='散步', when='半小时后')))
-        self.assertEqual(len(sent['tools']), 4)
+        self.assertEqual({s["name"] for s in sent["tools"]},
+                         {"create_reminder","remember","recall","list_tasks","add_task",
+                          "start_coaching","change_task","quiet","weather"})
         review = chat['review']
         self.assertIn('散步', review['preview'])
         self.assertFalse(self.state()['life']['tasks'])

@@ -145,6 +145,7 @@ fn allowed(area: &str, action: &str) -> bool {
             | (
                 "attention",
                 "say"
+                    | "stop_coaching"
                     | "seen"
                     | "respond"
                     | "dismiss"
@@ -236,7 +237,7 @@ fn snapshot(d: &Value) -> Result<Value, &'static str> {
         .flatten()
         .filter(|t| t["active"] == true)
         .take(60)
-        .map(|t| json!({"id":t["id"],"version":t["version"],"title":t["title"],"due":t["due"]}))
+        .map(|t| json!({"id":t["id"],"version":t["version"],"title":t["title"],"due":t["due"],"supervised":t["supervised"],"coaching_end":t["coaching_end"]}))
         .collect();
     let memories: Vec<&Value> = a["memories"]
         .as_array()

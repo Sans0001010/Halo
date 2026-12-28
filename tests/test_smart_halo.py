@@ -105,13 +105,182 @@ class IntelligentContact(unittest.TestCase):
 
     def test_winui_plan_cannot_switch_models_or_disclose_secrets(self):
         values=dict(last="",day=0,waiting=False,follow=False,question="",cloud=True)
-        for text,mode in [("今天上海天气","weather"),("我想学弹琴","gpt"),("半小时后提醒我出门","direct"),
-                          ("停止播放","task"),("你知道怎么发送邮件吗","gpt")]:
+        for text,mode in [("今天上海天气","gpt"),("我想学弹琴","gpt"),("半小时后提醒我出门","gpt"),
+                          ("停止播放","gpt"),("你知道怎么发送邮件吗","gpt")]:
             self.assertEqual(self.cloud.act("plan",dict(values,text=text))["mode"],mode)
         self.assertRaises(ValueError,self.cloud.act,"plan",dict(values,text="sk-123456789"))
         self.assertRaises(ValueError,self.cloud.act,"plan",dict(values,text="测试",cloud=False))
         self.assertEqual(self.b.view()["spent"],0)
         self.client.assert_not_called()
+
+    def propose(self, question, name, args, context=None):
+        self.client.side_effect=lambda key,body,emit:dict(text="核对",tool=dict(name=name,args=args),cost_micros=600)
+        self.cloud.act("ask",dict(text=question,context=context or []))
+        self.wait()
+        self.client.side_effect=self.response
+        return self.cloud.view()["chat"]
+
+    def approve(self, result, allow=True):
+        return self.att.act("resolve",dict(id=result["review"]["id"],allow=allow))
+
+    def goal(self):
+        self.h.life.act("add",dict(title="不可发送的私人待办"),"desktop")
+        turn=self.propose("监督我","start_coaching",
+                dict(title="画完海报",minutes="20",until="today",reply="我们先把海报的第一版做出来。"),
+                [dict(q="提醒我今天画完海报",a="打算怎么推进？")])
+        self.assertEqual(len(self.h.life.view("desktop")["tasks"]),1)
+        return self.approve(turn)["id"]
+
+    def test_owner_delegates_tasks_supervision_progress_and_completion_in_chat(self):
+        import dialogue
+        from life import Life
+        self.setting("direct_actions")
+        title="把海报画完"
+        task=self.propose("提醒我今天把海报画完","add_task",dict(title=title,action_scope="direct",reply="今天的清单上加上海报了。"))
+        self.assertTrue(task["executed"])
+        self.assertNotIn("review",task)
+        goal=self.propose("监督我","start_coaching",
+                dict(title=title,minutes="20",until="today",reply="我会跟进海报。",action_scope="direct"),
+                [dict(q="提醒我今天把海报画完",a=task["spoken"])])
+        self.assertTrue(goal["executed"])
+        self.assertIsNone(self.att.review)
+        self.assertEqual(len(self.h.life._state["tasks"]),1)
+        progress=self.propose("画完了线稿","change_task",
+            dict(target="current",action="progress",detail="画完了线稿",reply="线稿成了，接下来上色？",action_scope="direct"))
+        self.assertTrue(progress["executed"])
+        state=Life(self.b.path.parent/"profile-proof",clock=lambda:self.now)._state
+        self.assertTrue(state["assistant"]["options"]["direct_actions"])
+        self.assertEqual(next(dialogue.goals(state,self.now))["coaching"]["progress"],"画完了线稿")
+        done=self.propose("搞定啦","change_task",
+            dict(target="current",action="done",detail="-",reply="收工！",action_scope="direct"))
+        self.assertTrue(done["executed"])
+        self.assertFalse(list(dialogue.goals(self.h.life._state,self.now)))
+
+    def test_direct_reminder_memory_and_private_readback(self):
+        self.setting("direct_actions")
+        result=self.propose("十分钟后提醒我喝水","create_reminder",
+            dict(title="喝水",when="10分钟后",message="喝口水，放松下肩膀。",reply="十分钟后叫你。",action_scope="direct"))
+        self.assertTrue(result["executed"])
+        self.assertEqual(self.h.life._state["tasks"][0]["due"],self.now+600)
+        memo=self.propose("记住我喜欢蓝色","remember",dict(text="我喜欢蓝色",reply="蓝色，记下了。",action_scope="direct"))
+        self.assertTrue(memo["executed"])
+        self.assertFalse(self.att.shared())
+        lookup=self.propose("有哪些偏好","recall",dict(query="*",reply="这些是你的偏好。",action_scope="direct"))
+        self.assertIn("蓝色",lookup["text"])
+        self.assertNotIn("蓝色",lookup["spoken"])
+        self.assertIsNone(self.att.review)
+
+    def test_permission_off_ambiguous_and_protected_actions_cannot_bypass_review(self):
+        args=dict(title="画海报",reply="海报加好了。",action_scope="direct")
+        manual=self.propose("画海报","add_task",args)
+        self.assertIn("review",manual)
+        self.assertFalse(self.h.life._state["tasks"])
+        self.setting("direct_actions")
+        ask=self.propose("画海报","add_task",args|dict(action_scope="review",reply="要加进今天的待办吗？"))
+        self.assertTrue(ask["needs_detail"])
+        self.assertNotIn("review",ask)
+        self.assertFalse(self.h.life._state["tasks"])
+        for line in ("不要添加画海报","举例画海报","别再提醒我画海报","付款后画海报","完全无关"):
+            blocked=self.propose(line,"add_task",args)
+            self.assertFalse(blocked.get("executed"))
+            self.assertFalse(self.h.life._state["tasks"])
+        self.propose("记一下画海报","add_task",args)
+        cancel=self.propose("取消画海报","change_task",
+            dict(target="current",action="cancel",detail="-",reply="取消好了。",action_scope="direct"))
+        self.assertIn("review",cancel)
+        self.assertNotIn("取消好了",cancel["text"])
+        self.assertNotEqual(self.h.life._state["tasks"][0]["state"],"cancel")
+        self.setting("tools",False)
+        self.assertFalse(self.att.options["direct_actions"])
+        self.assertIsNone(self.att.review)
+
+    def test_coaching_context_persists_and_waits_then_stops(self):
+        import dialogue
+        from life import Life
+        uid=self.goal()
+        clone=Life(self.b.path.parent/"profile-proof",clock=lambda:self.now)
+        self.assertEqual(next(dialogue.goals(clone._state,self.now))["id"],uid)
+        progress=self.propose("已经画完了线稿","change_task",
+                dict(target="current",action="progress",detail="画完了线稿",reply="线稿先记到这一阶段。"))
+        self.approve(progress)
+        self.choice="wait"
+        self.advance(1201)
+        self.assertEqual(len(self.calls),1)
+        prompt=self.calls[-1]["input"][-1]["content"]
+        self.assertIn("画完海报",prompt)
+        self.assertIn("画完了线稿",prompt)
+        self.assertNotIn("不可发送的私人待办",prompt)
+        self.assertFalse(self.att.view()["inbox"])
+        self.choice="talk"
+        self.advance(48*60+1)
+        self.assertTrue(self.att.view()["inbox"])
+        self.assertEqual(self.h.life._state["assistant"]["deliveries"][-1]["voice"],"off")
+        self.assertIn("画完海报",str(self.att.companion.foreground()))
+        self.att.act("stop_coaching",dict(id=uid,version=1))
+        self.assertNotIn("画完海报",str(self.att.companion.foreground()))
+        self.assertFalse(self.att.view()["inbox"])
+        self.assertEqual(len(self.h.life.view("desktop")["tasks"]),2)
+
+    def test_complete_target_during_assessment_drops_late_message(self):
+        uid=self.goal()
+        begun=threading.Event()
+        done=threading.Event()
+        def block(*args):
+            begun.set()
+            done.wait(2)
+            return self.response(*args)
+        self.client.side_effect=block
+        self.now+=1500
+        with self.h.lock:self.att.tick()
+        self.assertTrue(begun.wait(1))
+        with self.h.lock:self.h.life.act("task",dict(id=uid,version=1,state="done"),"desktop")
+        done.set()
+        self.wait()
+        self.assertFalse(self.att.view()["inbox"])
+        self.assertNotIn("画完海报",str(self.att.companion.foreground()))
+
+    def test_coaching_decline_no_plan_and_cloud_disabled_no_template(self):
+        r=self.propose("今天盯着我画海报","start_coaching",
+            dict(title="画海报",minutes="30",until="today",reply="今天关注海报进度。"))
+        self.approve(r,False)
+        with self.assertRaises(ValueError):self.approve(r)
+        self.assertEqual(self.h.life.view("desktop")["tasks"],[])
+        self.b.close()
+        self.advance(1600)
+        self.assertFalse(self.att.view()["inbox"])
+
+    def test_turn_after_pending_local_question_is_never_forced_into_time_parser(self):
+        draft=self.att.act("say",{"text":"提醒我今天把海报画完"})
+        self.assertIn("question",draft)
+        params=dict(last="",day=0,waiting=False,follow=False,cloud=True,question=draft["question"])
+        with patch("reminder_rules.assistant_command",side_effect=AssertionError("No keyword routing")):
+            for q in ("监督我","我改主意了","你帮我记住喜欢蓝色","把这件事放进待办"):
+                plan=self.cloud.act("plan",dict(params,text=q))
+                self.assertEqual((plan["mode"],plan["use_question"]),("gpt",False))
+        r=self.propose("监督我","start_coaching",dict(title="画完海报",minutes="25",until="today",reply="海报画到哪里了？"),
+                       [dict(q="提醒我今天把海报画完",a="准备几点开始？")])
+        self.assertIn("画完海报",r["review"]["preview"])
+        self.assertFalse(self.h.life.view("desktop")["tasks"])
+
+    def test_agent_reminder_uses_gpt_wording_no_canned_followup(self):
+        self.setting("checkins",False)
+        r=self.propose("喝水那件事十分钟后叫我","create_reminder",
+                dict(title="喝水",when="10分钟后",message="画到哪了？手边的水喝一口吧。",reply="十分钟后休息一下。"))
+        self.approve(r)
+        self.advance(601)
+        row=self.att.view()["inbox"][0]
+        self.assertIn("手边的水",row["text"])
+        self.att.act("seen",dict(id=row["id"]))
+        self.advance(901)
+        self.assertEqual(len(self.att.view()["inbox"]),1)
+
+    def test_tool_results_stay_local_and_private_memories_are_not_auto_shared(self):
+        r=self.propose("记着我喜欢看短篇","remember",dict(text="喜欢看短篇",reply="把这个阅读偏好留下？"))
+        self.approve(r)
+        self.assertFalse(self.att.shared())
+        r=self.propose("上一回说过喜欢看什么？","recall",dict(query="*",reply="在这里找一下。"))
+        self.assertNotIn("短篇",str(self.client.call_args.args[1]))
+        self.assertIn("短篇",self.approve(r)["reply"])
 
     def test_model_can_skip_and_schedule_own_retry(self):
         self.choice="wait"

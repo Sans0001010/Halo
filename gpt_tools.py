@@ -34,9 +34,9 @@ _FUNCTIONS = {
 }
 
 
-def schemas():
+def schemas(functions=None):
     result = []
-    for name, (description, fields) in _FUNCTIONS.items():
+    for name, (description, fields) in (functions or _FUNCTIONS).items():
         properties = {
             key: dict(type="string", description=hint, minLength=1, maxLength=limit)
             for key, (hint, limit) in fields.items()
@@ -177,8 +177,13 @@ def loads(raw):
 class ProposalStream:
     """Match one strict function event chain to the terminal Responses output."""
     def __init__(self, body):
+        import dialogue
         self.enabled = "tools" in body
-        if self.enabled and (body["tools"] != schemas() or body.get("parallel_tool_calls") is not False
+        self.automatic = self.enabled and body["tools"] == schemas(dialogue.DIRECT_FIELDS)
+        self.agent = self.automatic or self.enabled and body["tools"] == schemas(dialogue.FIELDS)
+        self.functions = dialogue.DIRECT_FIELDS if self.automatic else dialogue.FIELDS if self.agent else _FUNCTIONS
+        self.lines = dialogue.user_lines(body)
+        if self.enabled and (body["tools"] != schemas(self.functions) or body.get("parallel_tool_calls") is not False
                              or body.get("tool_choice") != "auto"):
             raise ValueError("未开放的工具配置。")
         self.question = body["input"][-1]["content"]
@@ -207,7 +212,7 @@ class ProposalStream:
                 raise ValueError()
             index = event["output_index"]
             identity = (item["id"], item["call_id"], item["name"])
-            if (type(index) is not int or not 0 <= index < 64 or item["name"] not in _FUNCTIONS
+            if (type(index) is not int or not 0 <= index < 64 or item["name"] not in self.functions
                     or not all(type(s) is str and 0 < len(s) <= 256 and s.isascii()
                                and s.isprintable() and " " not in s for s in identity)):
                 raise ValueError()
@@ -257,8 +262,17 @@ class ProposalStream:
             raise ValueError()
         if "tools" in response:
             echoed = response["tools"]
-            if (len(echoed) != len(_FUNCTIONS) or {t["name"] for t in echoed} != set(_FUNCTIONS)
+            if (len(echoed) != len(self.functions) or {t["name"] for t in echoed} != set(self.functions)
                     or any(t["type"] != "function" or t["strict"] is not True for t in echoed)):
                 raise ValueError()
         self._match(calls[0][1])
+        if self.agent:
+            from dialogue import validated
+            try:
+                args=loads(self.arguments)
+                if not isinstance(args,dict) or ("action_scope" in args)!=self.automatic:
+                    raise NotRequested()
+                return validated(self.identity[2], args, self.lines)
+            except ValueError:
+                raise NotRequested() from None
         return validate_tool(self.identity[2], loads(self.arguments), self.question)

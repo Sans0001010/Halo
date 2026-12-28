@@ -135,6 +135,34 @@ class RealtimeTests(unittest.TestCase):
         with self.assertRaises(g.RealtimeError):
             self.execute()
 
+    def test_voice_proposal_checks_the_finished_call_and_text_only_output_usage(self):
+        self.coaching_call(False)
+
+    def test_automatic_scope_survives_realtime_function_events(self):
+        self.coaching_call(True)
+
+    def coaching_call(self,automatic):
+        self.turn.propose=True
+        self.turn.automatic=automatic
+        self.ws.events=fixture()[:6]
+        self.ws.events[1]["session"]=g._session(True,automatic)|{"model":g.MODEL}
+        fields=dict(title="画完海报",until="today",minutes="30",reply="我会找合适的时机问问进展。")
+        if automatic:fields["action_scope"]="direct"
+        args=json.dumps(fields)
+        base=dict(response_id="r1",item_id="fc1",call_id="c1")
+        self.ws.events.extend([
+            dict(type="response.function_call_arguments.delta",delta=args,**base),
+            dict(type="response.function_call_arguments.done",arguments=args,**base),
+            dict(type="response.done",response=dict(id="r1",status="completed",
+                 usage=USAGE|dict(output_token_details=dict(audio_tokens=0,text_tokens=121)),
+                 output=[dict(type="function_call",name="start_coaching",status="completed",
+                              id="fc1",call_id="c1",arguments=args)]))])
+        result=self.execute()
+        self.assertEqual(result["tool"]["name"],"start_coaching")
+        self.assertEqual(result["tool"]["args"],fields)
+        self.assertGreater(result["cost_micros"],0)
+        self.assertFalse(self.audio)
+
     def test_single_manual_response_history_and_usage(self):
         self.ws.events.insert(1, {"type": "conversation.created"})
         self.ws.events.insert(5, {"type": "conversation.item.created"})

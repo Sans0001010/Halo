@@ -21,15 +21,18 @@ class TextError(Exception):
     pass
 
 
-def payload(text, context, *, tools=False, memory=None, now=None):
+def payload(text, context, *, tools=False, memory=None, now=None, agent=False, automatic=False):
     if not isinstance(text, str) or not text.strip() or len(text) > 2048:
         raise ValueError("请输入 1 至 2048 个字。")
     if type(context) is not list or len(context) > 3:
         raise ValueError("只接受当前 GPT 对话最近三轮。")
     if type(tools) is not bool:
         raise ValueError("必须明确选择是否启用工具建议。")
-    instructions = gpt_tools.INSTRUCTIONS if tools else INSTRUCTION
+    import dialogue
+    instructions = (dialogue.INSTRUCTIONS if agent else gpt_tools.INSTRUCTIONS) if tools else INSTRUCTION
     messages = [{"role": "user", "content": text}]
+    if tools and agent and automatic:
+        instructions=dialogue.DIRECT
     if now is not None:
         instructions += "本机当前时间为 " + gpt_tools.local_clock(now) + "。"
     if selected := gpt_tools.memory_message(memory):
@@ -50,7 +53,7 @@ def payload(text, context, *, tools=False, memory=None, now=None):
     body = dict(model=MODEL, input=messages, instructions=instructions, stream=True,
                 store=False, service_tier="default", max_output_tokens=MAX_OUTPUT, reasoning={"effort": "none"})
     if tools:
-        body.update(tools=gpt_tools.schemas(), tool_choice="auto", parallel_tool_calls=False)
+        body.update(tools=gpt_tools.schemas((dialogue.DIRECT_FIELDS if automatic else dialogue.FIELDS) if agent else None), tool_choice="auto", parallel_tool_calls=False)
     return body
 
 
@@ -150,10 +153,12 @@ class TextTurn:
                             tool = proposals.finish(response)
                         except gpt_tools.NotRequested:
                             # The usage is known even if a valid call was not requested.
-                            result["text"] = "本轮建议未通过本机核对。请明确说明一件要做的事。"
+                            result["text"] = ("未通过本机安全核对，未执行。" if proposals.agent else
+                                              "本轮建议未通过本机核对。请明确说明一件要做的事。")
+                            result["blocked"] = True
                         else:
                             if tool:
-                                result.update(tool=tool, text="以下是待确认的建议，尚未执行。")
+                                result.update(tool=tool, text=tool["args"].get("reply","以下是待确认的建议，尚未执行。"))
                         check()
                         return result
                     elif kind in ("response.failed", "response.incomplete", "error"):

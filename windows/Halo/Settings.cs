@@ -44,7 +44,7 @@ public sealed partial class MainWindow{
         switch(name){
             case "设置":
                 if(Demo)Link("\uE768","演示中心");
-                else Link("\uE8BD","GPT 与语音",value:Cloud?"GPT":"本机");
+                else Link("\uE8BD","GPT 与语音",value:Cloud?"GPT":"未连接");
                 Link("\uEA8F","主动提醒与记忆");
                 if(!Demo)Link("\uE9CA","天气与位置");
                 Link("\uE767","声音与手机");
@@ -62,7 +62,9 @@ public sealed partial class MainWindow{
                 Toggle("context","判断电脑状态","仅使用空闲程度、全屏状态与前台类别。");
                 Toggle("checkins","日间问候");
                 Toggle("smart","由 GPT 决定时机与话题","将时段、空闲程度、应用类别、14 天互动统计、近期问候主题和允许共享的记忆交给 OpenAI。每天最多 12 次，每次预留 $0.03。");
-                Toggle("voice","允许使用已校准的音箱");Toggle("tools","允许 GPT 建议操作和使用共享记忆");
+                Toggle("voice","允许使用已校准的音箱");Toggle("tools","允许 GPT 处理事项和使用共享记忆");
+                if(!Demo&&state["options"].B("tools"))
+                    Toggle("direct_actions","直接办理日常事项","按你的文字或语音创建待办、提醒，保存普通记忆。明确交代的监督目标和进展可供 GPT 跟进。敏感变更仍需核准。");
                 Add(Sub(state.S("attention_reason"),13));Link("\uE8F1","记忆");break;
             case "记忆":
                 if(!state.Rows("memories").Any())Add(Sub("在对话中说「记住我喜欢……」即可。",14));
@@ -131,6 +133,12 @@ public sealed partial class MainWindow{
         var input=new TextBox{PlaceholderText="例如 明早九点提醒我拿快递",MaxLength=200};
         Add(Two(input,Btn("添加",async ()=>{
             if(input.Text.Trim()=="")return;
+            if(!Demo){
+                if(!Cloud){Page("GPT 与语音");return;}
+                if(Entry.Text.Trim()!=""){Toast("聊天框里有草稿，请先保留草稿。");return;}
+                Entry.Text="帮我安排待办，"+input.Text.Trim();
+                modal?.Hide();await Submit();return;
+            }
             try{
                 var res=await Request("attention","say",new{text=input.Text.Contains("提醒我")?input.Text:"提醒我"+input.Text});
                 if(section=="待办"){Page(section);Toast(res.S("reply"));}
@@ -139,6 +147,12 @@ public sealed partial class MainWindow{
         if(!state.Rows("tasks").Any())Add(Sub("还没有待办。",14));
         foreach(var t in state.Rows("tasks")){
             var row=Column(2);row.Children.Add(Text(t.S("title"),15));row.Children.Add(Sub(t.S("due")));
+            if(t.B("supervised")){
+                row.Children.Add(Sub("跟进中 · 截至 "+t.S("coaching_end")));
+                row.Children.Add(Btn("停止跟进",async ()=>{
+                    if(await Act("attention","stop_coaching",new{id=t.S("id"),version=t.N("version")}))Page("待办");
+                }));
+            }
             var ops=Row();ops.Children.Add(Icon("\uE823","稍后 10 分钟",async ()=>await TaskAction(t,"later")));
             ops.Children.Add(Icon("\uE73E","完成",async ()=>await TaskAction(t,"done")));Add(Two(row,ops));
         }

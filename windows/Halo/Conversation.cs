@@ -97,7 +97,8 @@ public sealed partial class MainWindow {
             foreach(bool allow in new[]{true,false})ops.Children.Add(Btn(allow?"确认":"不执行",async ()=>{
                 if(t.Review==null)return;
                 try{var res=await Request("attention","resolve",new{id=t.Review.S("id"),allow});
-                    t.Reply=res.S("reply");t.Review=null;t.Mode="tool";Render();}
+                    t.ModelContext=t.Mode=="voice_proposal"?"":t.Review.S("reply")+(allow?"（用户已核准，本机操作成功）":"（用户已拒绝）");
+                    t.Reply=allow?t.Review.S("reply")+"\n\n"+res.S("reply"):res.S("reply");t.Review=null;t.Mode="tool";Render();}
                 catch(Exception ex){Toast(ex.Message);}
             },allow));
         }else if(t.Prompt is {} prompt){

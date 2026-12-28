@@ -45,10 +45,17 @@ def run():
         speaker=ProofSpeaker()
         host=Host(temp/"profile",server.origin,active=lambda:True,adapter=speaker,
             voice=SimpleNamespace(name="无声",phrase="合成测试",clips={"preview":b"x"}))
+        # Deterministic daytime for same-day coaching proposals even in a late-night run.
+        base_clock=datetime.now().replace(hour=10,minute=0,second=0,microsecond=0).timestamp()
+        began=time.monotonic()
+        host.life.clock=lambda:base_clock+(time.monotonic()-began)
+        host.attention.started=host.attention.last_input=host.life.clock()
         host.cloud.budget.save_key("sk-fake")
         host.cloud.budget.use_provider()
         host.cloud.has_ws=True
         host.attention.act("set",dict(key="weather",value=True))
+        for flag in ("context","checkins","smart"):
+            host.attention.act("set",dict(key=flag,value=True))
         path=temp/"Halo"/"local";path.mkdir(parents=True)
         Store(path/"runtime.sqlite3").save(dict(desktop=host.desktop))
         server.start(host);stack.callback(server.end);stack.callback(host.revoke)
@@ -66,8 +73,24 @@ def run():
                          detail="最高 11°   最低 3°    降水概率 0%",updated="11:30"))
             return actual(op,**fields)
         def respond(key,body,emit):
-            msg=("出门走走正好。早晚有点冷，带件挡风的外套，伞可以留在家里。" if "Open-Meteo" in str(body)
-                 else "接着上轮的话题，先用一根线画出树干的走向。枝条从哪里分开，树冠又朝哪边长？" if len(body["input"])>1
+            q=body["input"][-1]["content"]
+            if "tools" in body:
+                def suggest(name,**args):
+                    if "action_scope" in body["tools"][0]["parameters"]["properties"]:
+                        args["action_scope"]="direct"
+                    return dict(text=args["reply"],tool=dict(name=name,args=args),cost_micros=500)
+                if q in ("今天上海天气怎么样？想出去走走","明天上海会下雨吗？","后天呢"):
+                    return suggest("weather",city="上海",day="2" if q=="后天呢" else "1" if q.startswith("明") else "0",reply="我来查一下上海的预报。")
+                if q=="半小时后提醒我出门":
+                    return suggest("create_reminder",title="出门",when="30分钟后",message="出门前看看钥匙带了吗？",reply="半小时以后，出发前叫你。")
+                if q=="提醒我今天把海报画完":
+                    return suggest("add_task",title="把海报画完",reply="今天的待办里加上海报了。")
+                if q=="监督我":
+                    assert any(m["content"]=="提醒我今天把海报画完" for m in body["input"][:-1])
+                    return suggest("start_coaching",title="把海报画完",until="today",
+                                   minutes="25",reply="我会挑你方便的时候问问海报进展。")
+            msg=("出门走走正好。早晚有点冷，带件挡风的外套，伞可以留在家里。" if "Open-Meteo" in q
+                 else "接着上轮的话题，先用一根线画出树干的走向。枝条从哪里分开，树冠又朝哪边长？" if any(m["role"]=="assistant" for m in body["input"])
                  else "先选一个眼前的东西，画五分钟就好。\n\n- **轮廓**　试着一笔画完。\n- **明暗**　找出最暗的那一块。")
             emit(msg[:5]);time.sleep(.12);return dict(text=msg,cost_micros=500)
         stack.enter_context(patch("halo_core.call",side_effect=data))
@@ -75,6 +98,9 @@ def run():
         voice_calls=[]
         def fake_voice(client,key,pcm,output,*,context,on_text):
             voice_calls.append(len(pcm))
+            if len(voice_calls)==8:
+                return dict(text="核对语音待办",cost_micros=600,tool=dict(name="add_task",
+                   args=dict(title="准备画纸",reply="画纸也记下了。",action_scope="direct" if client.automatic else "review")))
             if len(voice_calls)>=6:
                 output(struct.pack("<2400h",*(int(650*math.sin(i*.022)) for i in range(2400))))
             if len(voice_calls) in (2,4,6):
@@ -145,7 +171,7 @@ fn simulated(v:&Value)->Result<Vec<u8>,&'static str>{
             result=folder/"result.txt";text=result.read_text(encoding="utf8") if result.exists() else ""
             print(proc.returncode,text[-1150:])
             assert proc.returncode==0 and text.rstrip().endswith("OK  finished")
-        assert voice_calls==[16000,16000,11520,16000,11520,16000,11520],voice_calls
+        assert voice_calls==[16000,16000,11520,16000,11520,16000,11520,16000],voice_calls
         assert speaker.outcomes==["stopped","completed"],speaker.outcomes
         assert host.sound.profiles.get("open") and not demo.sound.profiles
 if __name__=="__main__":run()

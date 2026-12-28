@@ -38,7 +38,7 @@ internal sealed class Conversation {
     public string Title=>Turns.FirstOrDefault()?.Query is {Length:>0} q?q.Replace('\n',' '):Turns.Count>0?"Halo 的提醒":Draft;
 }
 internal sealed class Turn(string q,string mode){
-    public string Query=q, Mode=mode, Reply="", Request="", Forecast="";
+    public string Query=q, Mode=mode, ModelContext="", Reply="", Request="", Forecast="";
     public JsonNode? Card, Prompt, Review;
     public bool Error;
     public HashSet<string> Shared=new();

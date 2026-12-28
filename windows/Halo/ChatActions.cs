@@ -47,17 +47,23 @@ public sealed partial class MainWindow{
             }
             if(!Active||rev!=revision)return;
             if(state.B("busy")||state["writer"].B("busy")){Toast("正在处理上一轮，输入已保留。");return;}
+            if(!cloud&&!Demo){OpenPage("GPT 与语音");return;}
             var last=c.City;var day=c.Day;var waiting=c.Waiting;var follow=c.Follow;
             var plan=await Request("gpt","plan",new{text=q,last,day,waiting,follow,question=c.Question,cloud});
             if(!Active||rev!=revision)return;
             string mode=plan.S("mode");
             if(mode=="paused"){Toast(state.S("reason"));return;}
             if(mode=="protected"){Toast("这条消息可能包含私人凭据，请先移除。");return;}
+            if(!Demo&&mode!="gpt"){Toast("当前 GPT 暂不可用，消息未发送。");return;}
             if(mode=="weather"&&!state["options"].B("weather")){Toast("可在设置中开启在线天气。");return;}
             if(mode=="model"&&!state["writer"].B("available")){Toast("本地模型还未就绪。");return;}
             if(mode is not ("gpt" or "weather" or "direct" or "task" or "model")){Toast("请检查本机主机版本。");return;}
             if(retry!=null)c.Turns.Remove(retry);
-            var context=c.Turns.Where(t=>t.Mode==mode&&!t.Error&&t.Query!=""&&t.Reply!="").TakeLast(3).Select(t=>new{q=t.Query,a=t.Reply}).ToArray();
+            // Never echo locally retrieved private results. Keep model responses and proposals
+            // paired with the original user turn, including clarifications and corrections.
+            var context=c.Turns.Where(t=>!t.Error&&t.Query!=""&&t.Shared.IsSubsetOf(Shared())&&
+                (mode=="gpt"?t.ModelContext!=""&&t.Mode!="revoked":t.Mode==mode&&t.Reply!=""))
+                .TakeLast(3).Select(t=>new{q=t.Query,a=mode=="gpt"?t.ModelContext:t.Reply}).ToArray();
             var lastPrompt=c.Turns.LastOrDefault();
             string? opener=lastPrompt?.Mode=="prompt"&&lastPrompt.Prompt.B("smart")?lastPrompt.Prompt.S("id"):null;
             var t=pending=new Turn(q,mode){Shared=Shared()};stream=null;Append(t);
@@ -109,12 +115,18 @@ public sealed partial class MainWindow{
             }
             return;
         }
+        if(job.B("weather")){
+            current.City=job.S("city");current.Day=job.N("day");t.Mode="weather";
+        }
         if(t.Mode=="weather"){
             t.Card=job?["card"];t.Forecast=job.S("forecast");
             current.Follow=t.Forecast!="";current.Waiting=job.B("waiting_city");
         }
-        if(job?["review"]!=null){t.Mode="proposal";t.Review=job["review"];}
+        if(job?["review"]!=null){t.Mode="proposal";t.Review=job["review"];t.ModelContext=t.Review.S("reply")+"（仅提议，尚未确认）";}
+        else if(job.B("executed")){t.Mode="tool";t.ModelContext=job.S("spoken");}
         else if(job.B("local_only"))t.Mode="tool";
+        else if(t.Mode=="gpt")t.ModelContext=response;
+        else if(t.Mode=="weather")t.ModelContext="天气查询，日期偏移 "+current.Day+" 天。";
         Finish(response!=""?response:job.S("error"),response=="");
     }
     void Finish(string text,bool error=false){

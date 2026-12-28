@@ -14,19 +14,33 @@ class Lookup:
         pass
 
 
-def start(service,p):
+def from_gpt(tool,body,host):
+    import dialogue, re
+    lines=dialogue.user_lines(body)
+    args=dialogue.validated(tool["name"],tool["args"],lines)["args"]
+    city="" if args["city"]=="local" else args["city"]
+    # Location and city disclosure still require the user's weather scope.
+    require(host.attention.options["weather"] and args["day"] in ("0","1","2"))
+    require(not city or re.fullmatch(r"[\u3400-\u9fffA-Za-z ·-]{1,36}",city))
+    require(any(re.search("天气|气温|温度|雨|晴|降水|下雪|风力|带伞|预报|穿什么|冷不冷|热不热|weather",s,re.I) for s in lines))
+    require(city or host.attention.options["location"])
+    return dict(city=city,day=int(args["day"]))
+
+
+def start(service,p,*,approved=None,existing=None):
     host=service.host
     opt=host.attention.options
     require(opt["weather"] and not host.demo,"请在设置中允许在线天气。")
-    require(set(p)=={"text","last","waiting","follow","day"} and type(p["text"]) is str and
+    require(approved is not None or set(p)=={"text","last","waiting","follow","day"} and type(p["text"]) is str and
             0<len(p["text"])<=160 and type(p["last"]) is str and len(p["last"])<=36
             and type(p["waiting"]) is bool and type(p["follow"]) is bool
             and type(p["day"]) is int and 0<=p["day"]<=2)
-    plan=halo_core.call("weather_intent",**p)
+    plan=approved or halo_core.call("weather_intent",**p)
     require(plan and "city" in plan,"请说明城市和天气问题。")
     cancel=threading.Event()
-    uid=uuid4().hex
-    work={"id":uid,"text":"","error":"","busy":True,"play_id":"","weather":True}
+    uid=existing["id"] if existing else uuid4().hex
+    work=existing if existing is not None else {}
+    work.update(id=uid,text="",error="",busy=True,play_id="",weather=True,city=plan["city"],day=plan["day"])
     service.chat=work
     running=service.running=(work,cancel,Lookup())
     epoch=host.epoch

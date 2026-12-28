@@ -67,7 +67,9 @@ public sealed partial class MainWindow{
             await Shot("home");
             await TypeTest("今天上海天气怎么样？想出去走走","weather");
             Assert(current.Turns.Last().Card!=null,"weather card");
-            await TypeTest("半小时后提醒我出门","direct");await Shot("chat");
+            await TypeTest("半小时后提醒我出门","proposal");
+            Assert(!state.Rows("tasks").Any(),"nothing before confirmation");
+            Press(ButtonNamed(Feed,"确认")!);await Task.Delay(520);await Request();await Shot("chat");
             var q=(FrameworkElement)((StackPanel)Feed.Children[0]).Children[0];
             var edge=q.TransformToVisual(History).TransformPoint(new(q.ActualWidth,0));
             Assert(edge.X<=History.ActualWidth && edge.X>History.ActualWidth*.7,"right edge "+edge.X+"/"+History.ActualWidth);
@@ -75,6 +77,19 @@ public sealed partial class MainWindow{
             await TypeTest("明天上海会下雨吗？","weather");await TypeTest("后天呢","weather");
             Assert(current.Day==2&&current.City=="上海","weather follow-up");
             Assert(state.Rows("tasks").Count()==1,"task created");
+            await Request("attention","set",new{key="direct_actions",value=true});
+            Assert(state["options"].B("direct_actions"),"direct actions enabled");
+            SwitchTo(new());
+            await TypeTest("提醒我今天把海报画完","tool");
+            Assert(current.Turns.Last().Review==null&&state.Rows("tasks").Count()==2,"ordinary task without a form");
+            await TypeTest("监督我","tool");
+            Assert(current.Turns.Last().Review==null&&current.Turns.Last().Reply.Contains("海报")&&state.Rows("tasks").Count()==2,"direct supervision, no duplicate");
+            await Shot("coach");
+            var goal=state.Rows("tasks").Single(x=>x.B("supervised"));
+            Assert(goal.S("title")=="把海报画完","approved target");
+            OpenPage("待办");await Task.Delay(480);Press(ButtonNamed(modal!,"停止跟进")!);
+            await Task.Delay(500);await Request();Assert(!state.Rows("tasks").Any(t=>t.B("supervised")),"stopped without deleting");
+            modal!.Hide();await Task.Delay(410);
             SwitchTo(new());
             await TypeTest("今天想学画画，从哪里开始？","gpt");
             await TypeTest("我想画树。","gpt");
@@ -142,6 +157,14 @@ public sealed partial class MainWindow{
             CallForeground=false;
             await audible.WaitAsync(TimeSpan.FromSeconds(4));timer.Stop();
             await Task.Delay(300);await Request();Assert(!voiceOn&&!Playing&&!state["speech"].B("active"),"speaker stopped on simulated focus loss");
+            CallForeground=true;SwitchTo(new());var assistant=CallDialog();await Task.Delay(540);
+            timer.Interval=TimeSpan.FromMilliseconds(150);timer.Start();Press(ButtonNamed(modal!,"开始通话")!);
+            for(int i=0;i<65&&current.Turns.Count==0;i++)await Task.Delay(90);
+            Assert(voiceOn&&current.Turns.Count>0&&current.Turns.Last().Review==null&&
+                state.Rows("tasks").Any(x=>x.S("title")=="准备画纸"),"voice auto task while still listening");
+            Press(ButtonNamed(modal!,"挂断")!);await assistant.WaitAsync(TimeSpan.FromSeconds(6));timer.Stop();
+            await Task.Delay(350);await Request();
+            Assert(!voiceOn&&!state["speech"].B("active"),"hangup after auto task");
             await Request("attention","set",new{key="weather",value=false});
             Assert(!state["options"].B("weather"),"revoke weather");
             await Request("senses","privacy",new{enabled=true});

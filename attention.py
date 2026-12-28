@@ -30,6 +30,9 @@ def _task(d, row):
 
 
 def _valid(d, row, now):
+    if row.get("goal"):
+        from dialogue import goals
+        if not any(t["id"]==row["goal"] for t in goals(d,now)):return False
     return (not row.get("dismissed") and row["expires"] > now and
             (not row["task"] or _task(d, row) is not None))
 
@@ -196,6 +199,8 @@ class Attention(OwnerActions):
         if t.get("repeat","once") != "once":
             # A recurring reminder has its own next opportunity, never stack follow-ups.
             t["due"] = t.get("next_cycle")
+        elif t.get("model_message"):
+            t["due"] = None
         elif t["attempts"] < 3:
             t["due"] = now + t["attempts"] * 900
         else:
@@ -263,7 +268,10 @@ class Attention(OwnerActions):
             if t["attempts"] >= 3:
                 t["due"] = None
                 continue
-            message = ("到时间了，准备开始吗？","现在方便继续吗？","最后问一次，接下来交给你安排。")[t["attempts"]]
+            message = t.get("model_message")
+            if not message:
+                message = "" if self.host.cloud.budget.view()["enabled"] else (
+                    "到时间了，准备开始吗？","现在方便继续吗？","最后问一次，接下来交给你安排。")[t["attempts"]]
             row = self._event(d, a, now, message, task=t)
             t.update(reminder=message, due=None, outstanding=row["id"], next_cycle=next_date(t,now))
             if t["next_cycle"]:
@@ -378,7 +386,8 @@ class Attention(OwnerActions):
             if not row and check and not blocked and now-self.last_alert > 300:
                 if self.options["smart"]:
                     pending=self.companion.propose(d,a,now)
-                elif not h.cloud.budget.view().get("enabled"):
+                elif not h.cloud.budget.view().get("has_key"):
+                    # Standalone offline profiles only. Never substitute a scripted chat after disconnect.
                     row = self._checkin(d,a,now)
             speak = False
             if row:
@@ -506,6 +515,10 @@ class Attention(OwnerActions):
                 k, value = p["key"], p["value"]
                 need(not h.demo or k not in ("voice","notifications","context","checkins","smart","weather","location") or not value,
                      "无声演示不启用主动外放或系统通知。")
+                if k=="direct_actions":
+                    need(not h.demo and not h.cloud.running,"请先结束当前请求。")
+                    need(not value or opt["tools"],"请先开启 GPT 工具。")
+                    self.review=None
                 if value and k=="smart":
                     need(opt["context"] and opt["checkins"],"请先开启电脑使用状态和日间问候。")
                 if value and k=="location":
@@ -529,6 +542,7 @@ class Attention(OwnerActions):
                         if r["notice"]=="pending":
                             r["notice"]="off"
                 if k=="tools" and not value:
+                    opt["direct_actions"]=False
                     self.review = None
                 if not value and k in ("smart","enabled","tools","context","checkins"):
                     self.companion.opener=None
@@ -555,6 +569,14 @@ class Attention(OwnerActions):
                     h.cloud.stop(clear=True)
                     self.companion.opener=None
                     self.review = None
+            elif action=="stop_coaching":
+                need(set(p)=={"id","version"})
+                task=self.life._item(d,p["id"])
+                need(task["version"]==p["version"] and task.get("coaching"),"跟进状态已变化。")
+                task.pop("coaching")
+                self.companion.opener=None
+                self.review=None
+                result={"reply":"已停止跟进"}
             elif action=="say":
                 result = self.say(p,d,a,now)
                 self.companion.activity(a=a)

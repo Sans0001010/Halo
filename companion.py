@@ -8,6 +8,7 @@ from reminder_rules import SECRET
 from gpt_tools import _unsafe
 import gpt_text
 import halo_core
+import dialogue
 
 
 class Companion:
@@ -71,6 +72,17 @@ class Companion:
                 return
         self.pruned=day
 
+    def foreground(self):
+        if not self.allowed() or not self.owner.options["tools"]:
+            return {}
+        d=self.owner.life._state
+        now=int(self.owner.life.clock())
+        signals=halo_core.call("habits",history=data(d).get("habits",{}),now=now)
+        signals["已授权跟进"]=[dict(title=t["title"],progress=t["coaching"]["progress"],
+                                  until=datetime.fromtimestamp(t["coaching"]["until"]-1).date().isoformat())
+                               for t in dialogue.goals(d,now)]
+        return signals
+
     def propose(self,d,a,now):
         owner=self.owner
         h=owner.host
@@ -95,15 +107,27 @@ class Companion:
             transition="free"
         shared=[s for s in owner.shared() if not _unsafe(s)]
         try:
-            result=halo_core.call("consider",history=history,now=int(now),idle=owner.idle,
+            eligible=[t for t in dialogue.goals(d,now) if t["coaching"]["next"]<=now] if owner.options["tools"] else []
+            if owner.options["tools"] and not eligible and any(dialogue.goals(d,now)):
+                return None
+            goal=min(eligible,key=lambda t:t["coaching"]["next"],default=None)
+            approved=None
+            token=None
+            if goal:
+                meta=goal["coaching"]
+                approved=dict(title=goal["title"],progress=meta["progress"],until=int(meta["until"]))
+                token=(goal["id"],goal["version"],meta["revision"])
+            result=halo_core.call("consider",approved_goal=approved,history=history,now=int(now),idle=owner.idle,
                 kind=owner.kind,clear=int(now-owner.free_since),since_input=int(now-owner.last_input),
                 count=a.get("count",0) if a.get("day")==day else 0,transition=transition,preferences=shared)
             if not result:
                 return None
             body=gpt_text.payload(result["prompt"],[])
+            if goal:
+                goal["coaching"]["next"]=now+900
             body["text"]={"format":result["format"]}
             a["habits"]=result["history"]
-            return body, (owner.delivery_session,owner.last_input,owner.free_since,now,day,bool(shared))
+            return body, (owner.delivery_session,owner.last_input,owner.free_since,now,day,bool(shared),token)
         except ValueError:
             self.last_result="当前无法判断，保持安静。"
 
@@ -120,11 +144,15 @@ class Companion:
         with owner.life._lock:
             now=owner.life.clock()
             day=str(datetime.fromtimestamp(now).date())
-            session,last_input,free,started,original_day,shared=proof
+            session,last_input,free,started,original_day,shared,token=proof
             if not self.allowed() or session!=owner.delivery_session or not h.active():
                 return
             d=deepcopy(owner.life._state)
             a=data(d)
+            goal=None
+            if token:
+                goal=next((t for t in dialogue.goals(d,now) if (t["id"],t["version"],t["coaching"]["revision"])==token),None)
+                if not goal or not owner.options["tools"]:return
             if (not text or not 0<=now-started<40 or day!=original_day or last_input!=owner.last_input
                     or free!=owner.free_since or owner._quiet(d,now) or h.sound.cancel
                     or now-owner.last_alert<=300 or any(not r["seen"] for r in a["deliveries"])
@@ -146,6 +174,8 @@ class Companion:
             except (ValueError,KeyError,TypeError):
                 self.last_result="没有合适的话题，本次保持安静。"
                 return
+            if goal:
+                goal["coaching"]["next"]=now+answer["next_minutes"]*60
             if answer["action"]=="wait":
                 self.last_result="GPT 选择暂不打扰。"
                 _log(a,now,self.last_result)
@@ -156,8 +186,13 @@ class Companion:
                 return
             row=owner._event(d,a,now,msg,kind="chat")
             row.update(smart=True,shared=shared,topic=answer["topic"])
+            if goal:
+                # The notification and audio paths must never repeat a private goal.
+                row["goal"]=goal["id"]
+                row["notice"]="off"
+                d["focus"]=goal["id"]
             a.update(count=count+1,day=day,last_chat=now)
-            speak=owner._may_speak(now)
+            speak=not goal and owner._may_speak(now)
             row["voice"]="claimed" if speak else "off"
             owner.life._commit(d)
             self.opener=(row["id"],now,msg)

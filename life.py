@@ -185,6 +185,8 @@ class Life:
         need(type(minutes) is int and 1 <= minutes <= 1440)
         d["focus"] = task["id"]
         task.update(outstanding=None,next_cycle=None)
+        if state in ("done","cancel"):
+            task.pop("coaching",None)
         if state == "done" and task.get("repeat","once") != "once":
             if roll(task, max(now,task.get("occurrence",now))):
                 task["last_done"] = now
@@ -498,6 +500,9 @@ class Life:
                            reminder="" if muted else t["reminder"])
                 if not self._allowed(t, role):
                     continue
+                coaching=row.pop("coaching",None)
+                if role=="desktop" and coaching and coaching["until"]>now:
+                    row.update(supervised=True, coaching_end=_time(coaching["until"]-1))
                 tasks.append(row)
             messages = deepcopy(d["messages"][-40:])
             if role == "companion":

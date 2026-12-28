@@ -124,6 +124,31 @@ class FunctionStreamTests(OfflineTransport, unittest.TestCase):
                 self.assertEqual(self.parts, [])
                 self.assert_one_attempt()
 
+    def test_conversational_tool_uses_prior_user_goal_but_not_retrieved_memory(self):
+        for source in ("user","memory","assistant"):
+            with self.subTest(source=source):
+                title="画完海报"
+                self.body=client.payload("监督我", [dict(q="今天"+title if source=="user" else "你好",
+                    a=title if source=="assistant" else "想怎么推进？")],
+                    memory=[title] if source=="memory" else [],tools=True,agent=True)
+                args=dict(title=title,minutes="25",until="today",reply="有空时来问问海报的进展。")
+                stream=events("start_coaching",args)
+                stream[-1]["response"]["tools"]=self.body["tools"]
+                self.prepare(wire(stream))
+                value=self.invoke()
+                self.assertEqual("tool" in value,source=="user")
+                self.assertEqual(value["cost_micros"],61)
+
+    def test_direct_tool_has_separate_strict_schema_and_receipt(self):
+        self.body=client.payload("记一下画海报",[],tools=True,agent=True,automatic=True)
+        args=dict(title="画海报",action_scope="direct",reply="海报记下了。")
+        stream=events("add_task",args)
+        stream[-1]["response"]["tools"]=self.body["tools"]
+        self.prepare(wire(stream))
+        value=self.invoke()
+        self.assertEqual(value["tool"]["args"],args)
+        self.assertEqual(value["cost_micros"],61)
+
     def test_no_tool_regular_text_still_streams(self):
         self.body = client.payload('你好', [], tools=True)
         self.prepare(_event('response.output_text.delta', delta='你好。') + _done())
