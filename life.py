@@ -7,6 +7,7 @@ import threading
 import time
 from copy import deepcopy
 from datetime import datetime, timedelta
+from math import ceil, isfinite
 from pathlib import Path
 from uuid import uuid4
 
@@ -100,6 +101,13 @@ class Life:
         namespace = folder.parent if folder.name.startswith("profile-") else folder
         self._tombstones = Store(namespace / "life-forgotten.sqlite3")
         self._state = self._store.load()
+        # Earlier coaching updates copied time.time() fractions into the Rust
+        # schedule. Normalize in memory, retaining the wait and all counters.
+        history = self._state.get("assistant", {}).get("habits")
+        if isinstance(history, dict):
+            due = history.get("next")
+            if type(due) is float and isfinite(due):
+                history["next"] = ceil(due)
         if not self._state:
             now = self.clock()
             self._state = dict(conversation_id=key(), tasks=[], focus=None, messages=[],

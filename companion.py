@@ -77,7 +77,12 @@ class Companion:
             return {}
         d=self.owner.life._state
         now=int(self.owner.life.clock())
-        signals=halo_core.call("habits",history=data(d).get("habits",{}),now=now)
+        try:
+            signals=halo_core.call("habits",history=data(d).get("habits",{}),now=now)
+        except halo_core.CoreError:
+            # Optional interaction counts cannot veto an incoming chat or
+            # grant permission to start a new background conversation.
+            signals={}
         signals["已授权跟进"]=[dict(title=t["title"],progress=t["coaching"]["progress"],
                                   until=datetime.fromtimestamp(t["coaching"]["until"]-1).date().isoformat())
                                for t in dialogue.goals(d,now)]

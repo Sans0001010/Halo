@@ -148,6 +148,67 @@ class IntelligentContact(unittest.TestCase):
         self.assertEqual(len(self.h.life.view("desktop")["tasks"]),1)
         return self.approve(turn)["id"]
 
+    def chat(self, text):
+        """Exercise the desktop plan and ask routes with only the network stubbed."""
+        from uuid import uuid4
+        def post(action, **params):
+            return self.h.handle(True,"POST","/v1/work/gpt",self.h.desktop,
+                                 dict(action=action,data=params),uuid4().hex,self.h.epoch)["result"]
+        plan=post("plan",text=text,last="",day=0,waiting=False,follow=False,question="",cloud=True)
+        self.assertEqual(plan["mode"],"gpt")
+        self.client.reset_mock()
+        self.client.side_effect=lambda key,body,emit:dict(text="在呀，今天过得怎么样？",cost_micros=700)
+        turn=post("ask",text=text)
+        self.wait()
+        reply=self.cloud.view()["chat"]
+        self.assertEqual(reply["id"],turn["id"])
+        self.assertFalse(reply["error"])
+        self.assertEqual(reply["text"],"在呀，今天过得怎么样？")
+        self.client.assert_called_once()
+        body=self.client.call_args.args[1]
+        self.assertEqual(body["input"][-1],dict(role="user",content=text))
+        self.assertNotIn("format",body.get("text",{}))
+        return body
+
+    def test_real_clock_after_rescheduling_coaching_can_chat(self):
+        self.now+=.625
+        self.att.companion.activity()
+        history=self.h.life._state["assistant"]["habits"]
+        history["next"]=int(self.now)+3600
+        self.goal()
+        expected=int(self.now)+1201
+        updated=self.h.life._state["assistant"]["habits"]["next"]
+        self.assertIs(type(updated),int)
+        self.assertEqual(updated,expected)
+        self.assertIn("画完海报",str(self.chat("在吗？")["input"]))
+        self.assertIsNotNone(self.att.view()["rhythm"])
+
+    def test_old_fractional_schedule_loads_without_losing_history(self):
+        from life import Life
+        self.att.companion.activity()
+        state=self.h.life._state
+        history=state["assistant"]["habits"]
+        history.update(next=self.now+1472.5,checks=4)
+        self.h.life._commit(state)
+        reopened=Life(self.b.path.parent/"profile-proof",clock=lambda:self.now)
+        self.h.life=self.att.life=reopened
+        self.assertIsNotNone(self.att.view()["rhythm"])
+        body=self.chat("可以陪我聊聊吗")
+        self.assertIn("过去14天",str(body["input"]))
+        restored=reopened._state["assistant"]["habits"]
+        self.assertEqual(restored["next"],self.now+1473)
+        self.assertEqual(restored["checks"],4)
+        self.assertEqual(restored["slots"][0]["turns"],2)
+
+    def test_bad_optional_history_cannot_veto_an_incoming_message(self):
+        self.goal()
+        self.h.life._state["assistant"]["habits"]={"slots":"invalid"}
+        body=self.chat("今天有点累")
+        self.assertNotIn("过去14天",str(body["input"]))
+        self.assertIn("画完海报",str(body["input"]))
+        self.assertNotIn("不可发送的私人待办",str(body))
+        self.assertIsNone(self.att.view()["rhythm"])
+
     def test_owner_delegates_tasks_supervision_progress_and_completion_in_chat(self):
         import dialogue
         from life import Life

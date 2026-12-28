@@ -2,6 +2,7 @@
 from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timedelta
+from math import ceil
 import re
 import time
 
@@ -222,7 +223,7 @@ def execute(owner, item, d, a, now):
         t.update(coaching=dict(until=plan["until"],next=now+plan["minutes"]*60,progress="",revision=key()))
         history=a.get("habits",{})
         if history.get("next",0)>t["coaching"]["next"]:
-            history["next"]=max(history.get("last",0)+900,history.get("offered",0)+2700,t["coaching"]["next"])
+            history["next"]=ceil(max(history.get("last",0)+900,history.get("offered",0)+2700,t["coaching"]["next"]))
         d["focus"]=t["id"]
         label="跟进已开启"
     elif name=="change_task":
