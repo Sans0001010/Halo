@@ -1,13 +1,15 @@
-"""Bounded, tool-free, single-attempt Responses API streaming."""
+"""Single-attempt Responses API streaming with optional local action proposals."""
 import http.client
 import json
 import socket
 import ssl
-import re
 import time
+
+import gpt_tools
 
 MODEL = "gpt-5.4-mini-2026-03-17"
 RESERVE_MICROS = 30_000
+MAX_OUTPUT = 1200
 INSTRUCTION = (
     "你是 Halo，用户的个人 AI 管家。用自然、简洁的中文对话，必要时再分点。"
     "没有工具、文件、账户或设备访问权。禁止声称已经执行操作、发消息、开通服务或付款。"
@@ -19,13 +21,21 @@ class TextError(Exception):
     pass
 
 
-def payload(text, context):
+def payload(text, context, *, tools=False, memory=None, now=None):
     if not isinstance(text, str) or not text.strip() or len(text) > 2048:
         raise ValueError("请输入 1 至 2048 个字。")
     if type(context) is not list or len(context) > 3:
         raise ValueError("只接受当前 GPT 对话最近三轮。")
+    if type(tools) is not bool:
+        raise ValueError("必须明确选择是否启用工具建议。")
+    instructions = gpt_tools.INSTRUCTIONS if tools else INSTRUCTION
     messages = [{"role": "user", "content": text}]
-    size = len((INSTRUCTION + text).encode())
+    if now is not None:
+        instructions += "本机当前时间为 " + gpt_tools.local_clock(now) + "。"
+    if selected := gpt_tools.memory_message(memory):
+        instructions += gpt_tools.MEMORY_RULE
+        messages.insert(0, selected)
+    size = len(instructions.encode()) + sum(len(m["content"].encode()) for m in messages)
     for pair in reversed(context):
         if (type(pair) is not dict or set(pair) != {"q", "a"}
                 or any(type(v) is not str or not v for v in pair.values())):
@@ -35,27 +45,33 @@ def payload(text, context):
             break
         messages[0:0] = [{"role": "user", "content": pair["q"]},
                          {"role": "assistant", "content": pair["a"]}]
-    if any(re.search(r"(?i)sk-[a-z0-9_-]{8,}|\bauthorization\s*[:：]|\bbearer\s+\S+", m["content"])
-           for m in messages):
+    if any(gpt_tools.has_credentials(m["content"]) for m in messages):
         raise ValueError("对话疑似包含凭据，已阻止发送。请新建不含密钥的对话。")
-    return dict(model=MODEL, input=messages, instructions=INSTRUCTION, stream=True,
-                store=False, service_tier="default", max_output_tokens=1200, reasoning={"effort": "none"})
+    body = dict(model=MODEL, input=messages, instructions=instructions, stream=True,
+                store=False, service_tier="default", max_output_tokens=MAX_OUTPUT, reasoning={"effort": "none"})
+    if tools:
+        body.update(tools=gpt_tools.schemas(), tool_choice="auto", parallel_tool_calls=False)
+    return body
 
 
 def receipt(response):
     if (response.get("model") != MODEL or response.get("service_tier") != "default"
-            or response.get("status") != "completed"):
+            or response.get("status") != "completed" or response.get("error")
+            or response.get("incomplete_details") or response.get("max_output_tokens", MAX_OUTPUT) != MAX_OUTPUT):
         raise TextError()
     u = response["usage"]
     incoming, outgoing = u["input_tokens"], u["output_tokens"]
     cached = u["input_tokens_details"]["cached_tokens"]
     total = u["total_tokens"]
     if (any(type(x) is not int for x in (incoming, outgoing, cached, total))
-            or not 0 <= cached <= incoming or incoming < 1 or outgoing < 1
+            or not 0 <= cached <= incoming or incoming < 1 or not 1 <= outgoing <= MAX_OUTPUT
             or total != incoming + outgoing):
         raise TextError()
     # Per million tokens, in thousandths of USD. Round *up* to a microdollar.
-    return ((incoming-cached)*750 + cached*75 + outgoing*4500 + 999)//1000
+    cost = ((incoming-cached)*750 + cached*75 + outgoing*4500 + 999)//1000
+    if cost > RESERVE_MICROS:
+        raise TextError()
+    return cost
 
 
 class TextTurn:
@@ -78,6 +94,10 @@ class TextTurn:
 
     def run(self, key, body, on_text):
         deadline = time.monotonic() + 36
+        try:
+            proposals = gpt_tools.ProposalStream(body)
+        except (ValueError, KeyError, TypeError, IndexError):
+            raise TextError() from None
 
         def check():
             if self.cancel.is_set() or time.monotonic() >= deadline:
@@ -111,8 +131,9 @@ class TextTurn:
                         raise TextError()
                     if not line.startswith(b"data:"):
                         continue
-                    event = json.loads(line[5:])
+                    event = gpt_tools.loads(line[5:])
                     kind = event["type"]
+                    proposals.observe(event)
                     if kind in ("response.output_text.delta", "response.refusal.delta"):
                         part = event["delta"]
                         if type(part) is not str or len(answer) + len(part) > 16384:
@@ -120,7 +141,18 @@ class TextTurn:
                         answer += part
                         on_text(part)
                     elif kind == "response.completed":
-                        return dict(text=answer.strip(), cost_micros=receipt(event["response"]))
+                        response = event["response"]
+                        result = dict(text=answer.strip(), cost_micros=receipt(response))
+                        try:
+                            tool = proposals.finish(response)
+                        except gpt_tools.NotRequested:
+                            # The usage is known even if a valid call was not requested.
+                            result["text"] = "本轮建议未通过本机核对。请明确说明一件要做的事。"
+                        else:
+                            if tool:
+                                result.update(tool=tool, text="以下是待确认的建议，尚未执行。")
+                        check()
+                        return result
                     elif kind in ("response.failed", "response.incomplete", "error"):
                         raise TextError()
         except (TextError, InterruptedError):

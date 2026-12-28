@@ -71,7 +71,7 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(client.receipt(response), 6)  # 5.4 when the full input is cached
 
 
-class StreamTests(unittest.TestCase):
+class OfflineTransport:
     def setUp(self):
         # Second fence below the HTTPS stub catches DNS lookups and socket fallbacks.
         for target in ('socket.socket', 'socket.getaddrinfo', 'socket.create_connection'):
@@ -105,6 +105,8 @@ class StreamTests(unittest.TestCase):
         self.conn.getresponse.assert_called_once_with()
         self.conn.close.assert_called_once_with()
 
+
+class StreamTests(OfflineTransport, unittest.TestCase):
     def test_sse_utf8_refusal_fixed_destination_and_data_minimization(self):
         self.prepare(b': keepalive\r\nid: stream\r\nevent: response.created\r\n'
                      + _event('response.created', metadata=_PRIVATE)

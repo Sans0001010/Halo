@@ -80,7 +80,10 @@ class GPTService:
             self.budget.confirm(params["balance"], confirmed=params["confirmed"])
             self.failed = False
         elif action == "ask" and set(params) in ({"text"}, {"text", "context"}):
-            body = gpt_text.payload(params["text"], params.get("context", []))
+            h.attention.review = None
+            body = gpt_text.payload(params["text"], params.get("context", []),
+                                    tools=h.attention.options["tools"],
+                                    memory=h.attention.shared(), now=h.life.clock())
             return self._start(body)
         else:
             raise Denied("GPT 操作未开放。")
@@ -191,7 +194,7 @@ class GPTService:
 
         watchdog = threading.Timer(39, timeout)
         watchdog.daemon = True
-        amount, answer, detail = None, "", ""
+        amount, answer, detail, tool = None, "", "", None
         try:
             watchdog.start()
             with h.lock:
@@ -202,6 +205,7 @@ class GPTService:
                 result = client.run(ticket.key, payload, on_audio, context=context, on_text=on_text)
             else:
                 result = client.run(ticket.key, payload, on_text)
+                tool = result.get("tool")
             amount, answer = result["cost_micros"], result["text"]
         except gpt_text.TextError as exc:
             code = exc.args[0] if exc.args else None
@@ -225,6 +229,14 @@ class GPTService:
                     error = (detail or "请检查密钥、网络和官方余额。") + "费用未核实，已保留本轮预留额并暂停。"
                 elif cancel.is_set():
                     error = "本次请求已停止。"
+                elif tool and not voice:
+                    try:
+                        guard()
+                        work["review"] = h.attention.suggest_tool(tool, payload["input"][-1]["content"])
+                        answer = work["review"]["preview"]
+                    except (ValueError, KeyError, TypeError, InterruptedError):
+                        answer = "这项提议无法核实，没有执行。请明确指出要处理的内容和时间。"
+                        work["local_only"] = True
                 elif not answer:
                     error = "本次未返回可显示的回答。"
                 if error and work["play_id"] and work["play_id"] == sound.run_id:

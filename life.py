@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from life_modules import MODULES, describe, local_time, summarize
 from storage import Store
+from reminder_rules import assistant_command, roll
 
 STATES = {"pending": "待开始", "doing": "进行中", "later": "稍后", "done": "已完成",
           "cancel": "已取消", "verify": "待核实"}
@@ -44,7 +45,7 @@ def chat_command(text, *, cloud=False) -> bool:
     normalized = _normalized(msg)
     if cloud and not FORBIDDEN.search(msg) and (normalized in GREETINGS or SUGGEST.fullmatch(msg)):
         return False
-    return bool(normalized in STOP | FIRST | QUIET | FINISH | DELAY | FOCUS | GREETINGS
+    return bool(assistant_command(text) or normalized in STOP | FIRST | QUIET | FINISH | DELAY | FOCUS | GREETINGS
                 or FORBIDDEN.search(msg) or LATER.fullmatch(normalized)
                 or NEW.fullmatch(msg) or SUGGEST.fullmatch(msg) or msg.startswith("记一餐"))
 
@@ -109,7 +110,8 @@ class Life:
                 self._record(self._state, now, "journal", "演练样本 · 今天练习了点咖啡。", "", "", sample=True)
             self._commit(self._state)
         forgotten = self._tombstones.load().get("ids", [])
-        if forgotten and any(r["id"] in forgotten for r in self._state["records"]):
+        persisted = self._state["records"] + self._state.get("assistant",{}).get("memories", [])
+        if forgotten and any(r["id"] in forgotten for r in persisted):
             for uid in forgotten:
                 self._expunge(self._state, uid)
             self._commit(self._state)
@@ -149,7 +151,7 @@ class Life:
 
     @staticmethod
     def _allowed(t, role):
-        return role == "desktop" or (t["module"] != "health" and not SENSITIVE.search(t["title"]))
+        return role == "desktop" or (not t.get("desktop_only") and t["module"] != "health" and not SENSITIVE.search(t["title"]))
 
     def _first(self, d, role):
         return next((t for t in d["tasks"] if self._active(t) and t["module"] not in d["paused"]
@@ -182,6 +184,13 @@ class Life:
         need(task["version"] == version, "另一端刚更新了任务。请核对状态后再试。")
         need(type(minutes) is int and 1 <= minutes <= 1440)
         d["focus"] = task["id"]
+        task.update(outstanding=None,next_cycle=None)
+        if state == "done" and task.get("repeat","once") != "once":
+            if roll(task, max(now,task.get("occurrence",now))):
+                task["last_done"] = now
+                return "本次已完成，下次仍按原计划提醒。"
+        if state == "later":
+            task["condition"] = ""
         task.update(state=state, due=now + minutes * 60 if state == "later" else None,
                     version=version + 1, attempts=0, done_at=now if state == "done" else None,
                     reminder="")
@@ -194,10 +203,13 @@ class Life:
     @staticmethod
     def _quiet_day(d, now):
         d["quiet"] = _until_tomorrow(now)
+        if "assistant" in d:
+            d["assistant"]["deliveries"] = []
         for t in d["tasks"]:
-            t["reminder"] = ""
+            t.update(reminder="",outstanding=None)
             if t["due"] and t["due"] < d["quiet"]:
-                t["due"] = None
+                if not roll(t, d["quiet"]-1):
+                    t["due"] = None
         return "今天不再追问。明天恢复，过期提醒不会补发。"
 
     def tick(self):
@@ -254,6 +266,16 @@ class Life:
         normalized = _normalized(msg)
         if normalized in STOP:
             return {"reply": "已停止。", "stop": True}
+        if role == "desktop" and not voice and assistant_command(msg):
+            from reminder_parse import parse_reminder
+            from reminder_rules import create
+            plan = parse_reminder(msg, now)
+            if plan:
+                if "clarify" in plan:
+                    return {"reply":plan["clarify"]}
+                return create(self, d, plan, now)
+            if "提醒" in msg and normalized not in QUIET | DELAY:
+                return {"reply":"没有设置提醒，请补充时间和事项。"}
         if FORBIDDEN.search(msg):
             return {"reply": "这里不能执行这项操作。我没有改动文件、设备或账户。", "stop": False}
         if normalized in FIRST:
@@ -299,7 +321,10 @@ class Life:
             if voice:
                 # An unrecognized utterance could have come from another person.
                 return {"reply": reply, "stop": False}
-        d["messages"].append({"q": msg, "a": reply, "ts": _time(now), "device": role})
+        record = {"q": msg, "a": reply, "ts": _time(now), "device": role}
+        if normalized in FIRST and item and not self._allowed(item, "companion"):
+            record["desktop_only"] = True
+        d["messages"].append(record)
         return {"reply": reply, "stop": False}
 
     def _research(self, d, now, query):
@@ -338,6 +363,9 @@ class Life:
     @staticmethod
     def _expunge(d, uid):
         d["records"] = [r for r in d["records"] if r["id"] != uid]
+        if "assistant" in d:
+            a = d["assistant"]
+            a["memories"] = [m for m in a["memories"] if m["id"] != uid]
         # No persisted summaries, embeddings, or search index exist. They only exist in view().
 
     def _memory(self, d, action, b, now):
@@ -473,6 +501,7 @@ class Life:
                 tasks.append(row)
             messages = deepcopy(d["messages"][-40:])
             if role == "companion":
+                messages = [m for m in messages if not m.get("desktop_only")]
                 for m in messages:
                     m.update(q=_filtered(m["q"]), a=_filtered(m["a"]))
             remaining = sum(t["active"] for t in tasks)

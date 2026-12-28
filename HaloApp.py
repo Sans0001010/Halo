@@ -39,6 +39,7 @@ def start_host(demo,slot):
 
 def main():
     parser=argparse.ArgumentParser(description="Halo Windows")
+    parser.add_argument("--reminders",action="store_true")
     parser.add_argument("--gpt",action="store_true")
     parser.add_argument("--demo",action="store_true")
     parser.add_argument("--slot",default="primary")
@@ -48,10 +49,13 @@ def main():
     app.setApplicationName("Halo")
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
-    channel="halo-gpt-"+hashlib.sha256((os.getenv("LOCALAPPDATA","")+str(args.demo)).encode()).hexdigest()[:24]
+    channel="halo-assistant-"+hashlib.sha256((os.getenv("LOCALAPPDATA","")+str(args.demo)).encode()).hexdigest()[:24]
     other=QLocalSocket()
     other.connectToServer(channel)
     if other.waitForConnected(220):
+        other.write(b"reminders" if args.reminders else b"show")
+        other.flush()
+        other.waitForBytesWritten(150)
         other.disconnectFromServer()
         return 0
     listener=QLocalServer()
@@ -63,6 +67,10 @@ def main():
     def raise_it():
         client=listener.nextPendingConnection()
         if client:
+            if not client.bytesAvailable():
+                client.waitForReadyRead(180)
+            if bytes(client.readAll())==b"reminders":
+                window.open_reminders()
             client.disconnectFromServer()
             client.deleteLater()
         if window.isMinimized():window.showNormal()
@@ -74,6 +82,7 @@ def main():
     area=app.primaryScreen().availableGeometry()
     window.resize(min(1120,area.width()-36),min(780,area.height()-55))
     window.show()
+    if args.reminders: window.open_reminders()
     proc=None
     if not args.attached:
         try:

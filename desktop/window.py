@@ -2,6 +2,7 @@ from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import QMenu,QLineEdit,QSizePolicy
 from .chat import ChatPage
 from .gpt_settings import GPTPage
+from .attention_settings import SettingsPage
 from .chat_style import tool,icon,HaloMark
 from PySide6.QtCore import Qt,QSize,QTimer
 from PySide6.QtGui import QIcon
@@ -53,6 +54,7 @@ class GuardPage(QWidget):
 
 PAGES={
  "chat":("对话",ChatPage,"chat"),
+ "attention":("主动提醒与记忆",SettingsPage,"M5 11V9a7 7 0 0 1 14 0v2l2 6H3l2-6M9 20a3 3 0 0 0 6 0"),
  "gpt":("GPT 与语音",GPTPage,"M3 5h18v12H9l-5 4v-4H3zM7 11h2M12 9v4M16 10v2"),
  "today":("待办", TodayPage, "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 7v5l3 2"),
  "life":("生活与成长",LifePage,"M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z"),
@@ -132,7 +134,7 @@ class MainWindow(QMainWindow):
         self.tools=item("设置与工具","settings",self.options)
         nav.addWidget(self.tools)
         self.menu=QMenu(self)
-        for key in ("gpt","listen","controls","life","memory","home","demo","scenes","platform"):
+        for key in ("attention","gpt","listen","controls","life","memory","home","demo","scenes","platform"):
             if key in ("life","demo"):
                 self.menu.addSeparator()
             title,_,path=PAGES[key]
@@ -148,6 +150,8 @@ class MainWindow(QMainWindow):
         self.title=label("","bar")
         self.title.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         self.title.setMinimumWidth(38)
+        self.unread=button("提醒",self.open_reminders,"inline")
+        self.unread.hide()
         self.badge=label("无声演示" if api.demo else "","quiet")
         self.badge.setVisible(api.demo)
         self.privacy=tool("private","开启隐私模式",self.protect,size=36,glyph=19)
@@ -155,7 +159,7 @@ class MainWindow(QMainWindow):
         self.stop.hide()
         self.quick=tool("new","新对话",self.new_chat,size=36)
         self.extra=tool("more","设置与工具",self.options,size=36,glyph=20)
-        actions=line(self.menu_btn,self.back,(self.title,1),self.badge,self.stop,self.privacy,
+        actions=line(self.menu_btn,self.back,(self.title,1),self.unread,self.badge,self.stop,self.privacy,
                      self.quick,self.extra,gap=6)
         actions.setContentsMargins(15,11,16,9)
         body.addLayout(actions)
@@ -234,6 +238,11 @@ class MainWindow(QMainWindow):
         elif self.active!="chat":
             self.go("chat")
 
+    def open_reminders(self):
+        self.go("chat")
+        if self.online_state:
+            self.pages["chat"].show_inbox()
+
     def new_chat(self):
         self.go("chat")
         if self.online_state:
@@ -251,7 +260,7 @@ class MainWindow(QMainWindow):
         count=0
         if chat:
             for thread in chat.threads:
-                first=thread.turns[0].q if thread.turns else thread.draft
+                first=(thread.turns[0].q or "Halo 的提醒") if thread.turns else thread.draft
                 if query and not (query in thread.draft.casefold() or
                         any(query in (t.q+"\n"+t.a).casefold() for t in thread.turns)):
                     continue
@@ -276,7 +285,7 @@ class MainWindow(QMainWindow):
         chat=self.pages.get("chat")
         title=""
         if chat and chat.thread.turns:
-            title=" ".join(chat.thread.turns[0].q.split())
+            title=" ".join(chat.thread.turns[0].q.split()) or "Halo 的提醒"
         if not title:
             title="" if self.side.isVisible() else "Halo"
         self.title.setText(self.title.fontMetrics().elidedText(title,Qt.ElideRight,max(64,self.body.width()-300)))
@@ -341,6 +350,9 @@ class MainWindow(QMainWindow):
 
     def refresh(self,data):
         flags=data.get("speech",{})
+        count=sum(not r["seen"] for r in data.get("attention",{}).get("inbox",[]))
+        self.unread.setVisible(count>0)
+        self.unread.setText(f"提醒 {count}")
         guest=bool(flags.get("guest"))
         privacy=bool(flags.get("privacy"))
         if not data or (guest,privacy)!=self.last:

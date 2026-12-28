@@ -1,12 +1,14 @@
 """Conversation UI. Model turns live only in this window and never enter Life history."""
 import re
+from datetime import datetime
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import Qt, QTimer, Signal, QPoint
 from PySide6.QtGui import QColor, QPalette, QTextOption, QFontMetrics
 from PySide6.QtWidgets import (QWidget, QPlainTextEdit, QFrame, QMenu, QStackedWidget,
                                QGraphicsDropShadowEffect, QApplication, QSizePolicy)
-from life import chat_command
+from life import chat_command, QUIET, STOP, _normalized
+from reminder_rules import assistant_command
 from .theme import label, layout, line, scroll, erase, button
 from .chat_style import HaloMark, tool, icon
 
@@ -17,12 +19,14 @@ class Turn:
     mode: str
     a: str = ""
     error: bool = False
+    action: dict = field(default_factory=dict)
 
 
 @dataclass
 class Thread:
     turns: list = field(default_factory=list)
     draft: str = ""
+    question: str = ""
 
     def context(self,cloud=False):
         return [dict(q=t.q,a=t.a) for t in self.turns
@@ -92,6 +96,27 @@ class Message(QWidget):
         super().__init__()
         self.turn=turn
         rows=layout(self,gap=0)
+        if turn.mode=="prompt":
+            self.question=None
+            meta=turn.action
+            when=datetime.fromtimestamp(meta["at"]).strftime("%H:%M")
+            rows.addWidget(label("Halo    ·    "+when,"quiet"))
+            rows.addSpacing(6)
+            self.reply=label(turn.a,"botMessage",wrap=True)
+            self.reply.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            rows.addWidget(self.reply)
+            if not meta.get("closed"):
+                rows.addSpacing(10)
+                actions=layout(h=True,gap=7)
+                pairs=(("完成","done"),("稍后 10 分钟","later"),("今天别催","quiet")) if meta["task"] else (
+                    ("聊一会儿","talk"),("先不了","dismiss"),("今天别催","quiet"))
+                for title,action in pairs:
+                    b=button(title,lambda k=action:owner.respond(turn,k),"inline")
+                    b.setAccessibleName(title)
+                    actions.addWidget(b)
+                actions.addStretch()
+                rows.addLayout(actions)
+            return
         self.question=label(turn.q,"userMessage",wrap=True)
         self.question.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.question.setAccessibleName("我")
@@ -104,7 +129,11 @@ class Message(QWidget):
         self.reply.setAccessibleName("Halo")
         self.reply.setMinimumHeight(24)
         rows.addWidget(self.reply)
-        if turn.a:
+        if turn.mode=="proposal" and turn.action:
+            rows.addSpacing(9)
+            rows.addLayout(line(button("确认",lambda:owner.review(turn,True),"primary"),
+                                button("不执行",lambda:owner.review(turn,False)),None))
+        elif turn.a:
             operations=layout(h=True,gap=3)
             if not turn.error:
                 self.copy=tool("copy","复制回复",self.copy_text,kind="mini",size=30,glyph=16,ink="#6a6a72")
@@ -121,6 +150,7 @@ class Message(QWidget):
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
+        if not self.question: return
         metrics=QFontMetrics(self.question.font())
         limit=max(120, int(self.width()*.82))
         longest=max((metrics.horizontalAdvance(s) for s in self.turn.q.splitlines()),default=0)
@@ -146,6 +176,10 @@ class ChatPage(QWidget):
         self.cloud={}
         self.using_gpt=False
         self.cloud_request=False
+        self.inbox=[]
+        self.acknowledging=set()
+        self.attention_ready=False
+        self.shared=set()
         self.thread=Thread()
         self.threads=[]
         self.dialog=None
@@ -258,6 +292,7 @@ class ChatPage(QWidget):
         menu=self.menu
         menu.clear()
         menu.addAction(icon("tasks"),"今天有什么安排？",lambda:self.send("今天有什么安排？"))
+        menu.addAction(icon("clock"),"主动提醒与记忆",lambda:self.api.go("attention"))
         menu.addAction(icon("clock"),"管理待办",lambda:self.api.go("today"))
         menu.addAction(icon("sound"),"声音与手机",lambda:self.api.go("listen"))
         menu.addSeparator()
@@ -280,7 +315,7 @@ class ChatPage(QWidget):
     def controls(self):
         text=self.input.toPlainText().strip()
         cloud=self.using_gpt and not self.temporary
-        limit=240 if chat_command(text,cloud=cloud) else 2048 if cloud else 160
+        limit=240 if chat_command(text,cloud=cloud) or self.thread.question else 2048 if cloud else 160
         paused=cloud and not self.cloud.get("text_ready") and not self.cloud.get("busy")
         self.engine.setText("GPT 已暂停" if paused else "GPT" if cloud else "本地")
         self.engine.setToolTip("GPT 与语音设置" if not paused else self.cloud.get("reason","核对余额"))
@@ -391,6 +426,92 @@ class ChatPage(QWidget):
         bar=self.history.verticalScrollBar()
         bar.setValue(bar.maximum())
 
+    def show_inbox(self):
+        if self.locked or not self.inbox:
+            if not self.locked:
+                self.api.go("today")
+            return
+        if self.pending: return
+        wanted=self.inbox[-1]["id"]
+        for thread in self.threads:
+            if any(t.mode=="prompt" and t.action["id"]==wanted for t in thread.turns):
+                if self.thread is not thread:
+                    self.begin(thread)
+                self.tail()
+                return
+
+    def sync_inbox(self,state):
+        self.inbox=state.get("attention",{}).get("inbox",[])
+        if self.pending or self.temporary or self.dialog:
+            return
+        active={r["id"]:r for r in self.inbox}
+        posted=set()
+        stale=False
+        for t in self.threads:
+            for turn in t.turns:
+                if turn.mode=="prompt":
+                    uid=turn.action["id"]
+                    posted.add(uid)
+                    if uid not in active and not turn.action.get("closed"):
+                        turn.action["closed"]=True
+                        stale=stale or t is self.thread
+        if stale:
+            self.render()
+        for row in self.inbox:
+            if row["id"] not in posted:
+                self.append(Turn("","prompt",row["text"],action=row.copy()))
+        if not self.isVisible() or not self.window().isActiveWindow() or self.window().isMinimized():
+            return
+        for i,turn in enumerate(self.thread.turns):
+            if turn.mode!="prompt": continue
+            uid=turn.action["id"]
+            if uid not in active or active[uid]["seen"] or uid in self.acknowledging: continue
+            item=self.rows.itemAt(i)
+            if not item or not item.widget() or item.widget().visibleRegion().isEmpty():
+                continue
+            self.acknowledging.add(uid)
+            QTimer.singleShot(100,self,lambda key=uid:self.ack(key))
+            break
+
+    def ack(self,uid):
+        if (not self.locked and self.isVisible() and self.window().isActiveWindow()
+                and not self.window().isMinimized() and not self.api.writing and not self.dialog
+                and any(r["id"]==uid and not r["seen"] for r in self.inbox)):
+            for i,t in enumerate(self.thread.turns):
+                if t.mode!="prompt" or t.action["id"]!=uid:
+                    continue
+                item=self.rows.itemAt(i)
+                if item and item.widget() and not item.widget().visibleRegion().isEmpty():
+                    self.api.act("attention","seen",dict(id=uid),lambda _:self.acknowledging.discard(uid))
+                    return
+        self.acknowledging.discard(uid)
+
+    def respond(self,turn,action):
+        if self.locked or self.pending or turn.action.get("closed"): return
+        row=turn.action
+        def done(result):
+            if result is not None and not self.locked:
+                if action=="talk":
+                    self.input.setFocus()
+                elif result.get("reply"):
+                    self.api.notice(result["reply"])
+        if action=="quiet":
+            self.api.act("life","quiet",dict(enabled=True),done)
+        elif action in ("done","later"):
+            self.api.act("life","task",dict(id=row["task"],version=row["version"],state=action),done)
+        else:
+            self.api.act("attention","dismiss",dict(id=row["id"]),done)
+
+    def review(self,turn,allow):
+        if self.locked or self.pending or not turn.action: return
+        def done(result):
+            if self.locked: return
+            turn.action={}
+            turn.mode="tool"
+            turn.a=(result or {}).get("reply","提议已失效，请先核对状态。")
+            self.render()
+        self.api.act("attention","resolve",dict(id=turn.action["id"],allow=allow),done)
+
     def submit_or_stop(self):
         if self.writer.get("busy"):
             self.api.act("gpt" if self.using_gpt else "writer","cancel")
@@ -414,7 +535,13 @@ class ChatPage(QWidget):
         if re.search(r"(?i)sk-[a-z0-9_-]{8,}|\bauthorization\s*[:：]|\bbearer\s+\S+",q):
             self.api.notice("这条消息可能含密钥，已阻止发送。请在 GPT 与语音设置里填写。")
             return
-        command=chat_command(q,cloud=cloud)
+        if _normalized(q) in STOP | QUIET:
+            self.thread.question=""
+        missing_item=(re.fullmatch(r"[1-9]\d{0,2}分钟后提醒我[。！!？?]?", q)
+                      and not any(t["active"] for t in self.view.get("tasks",[])))
+        local_action=(self.attention_ready and not self.temporary and
+                      (assistant_command(q) or bool(self.thread.question) or missing_item))
+        command=local_action or chat_command(q,cloud=cloud)
         if len(q)>(240 if command else 2048 if cloud else 160):
             self.controls()
             return
@@ -435,6 +562,8 @@ class ChatPage(QWidget):
         context=self.thread.context(cloud)
         self.cloud_request=mode=="gpt"
         turn=Turn(q,mode)
+        if mode=="gpt" and self.shared:
+            turn.action["shared"]=set(self.shared)
         self.pending=turn
         self.accepted=False
         self.waiting=not command
@@ -455,13 +584,20 @@ class ChatPage(QWidget):
                     self.input.setPlainText(q)
                 self.finish("未收到回执，请核对状态。",True)
             elif command:
+                if local_action:
+                    self.thread.question=result.get("question","")
                 self.finish(result.get("reply") or "已处理。")
             else:
                 self.request_id=result.get("id") if self.cloud_request else self.writer.get("generation")
                 self.accepted=True
                 self.collect()
 
-        if command:
+        if local_action:
+            data=dict(text=q)
+            if self.thread.question and not assistant_command(q):
+                data["question"]=self.thread.question
+            self.api.act("attention","say",data,received)
+        elif command:
             data=dict(text=q,private=mode=="private")
             tasks=[t for t in self.view.get("tasks",[]) if t["active"]]
             task=next((t for t in tasks if t["id"]==self.view.get("target")),next(iter(tasks),None))
@@ -481,6 +617,11 @@ class ChatPage(QWidget):
                 self.finish("本次 GPT 回答已停止。",True)
             elif not job.get("busy"):
                 answer=job.get("text")
+                if job.get("review"):
+                    self.pending.mode="proposal"
+                    self.pending.action=job["review"].copy()
+                elif job.get("local_only"):
+                    self.pending.mode="tool"
                 self.finish(answer or job.get("error") or "没有收到 GPT 回答。",not answer)
             elif job.get("text") and self.last_message.reply.text()!=job["text"]:
                 bar=self.history.verticalScrollBar()
@@ -540,10 +681,23 @@ class ChatPage(QWidget):
             self.input.clear()
             self.view=self.writer=self.cloud={}
             self.using_gpt=False
+            self.attention_ready=False
+            self.shared=set()
+            self.inbox=[]
+            self.acknowledging.clear()
             if changed:
                 self.historyChanged.emit()
         else:
             self.view=state.get("life",{})
+            settings=state.get("attention",{})
+            self.attention_ready=bool(settings.get("supports"))
+            shared={m["id"] for m in settings.get("memories",[]) if m.get("shared")} if settings.get("options",{}).get("tools") else set()
+            if self.shared-shared:
+                for thread in self.threads:
+                    for turn in thread.turns:
+                        if turn.mode=="gpt" and turn.action.get("shared",set())-shared:
+                            turn.mode="tool"  # Never replay a reply derived from a revoked memory.
+            self.shared=shared
             self.cloud=state.get("gpt") or {}
             self.using_gpt=not self.api.demo and self.cloud.get("enabled") is True
             self.writer=state.get("writer",{})
@@ -553,4 +707,6 @@ class ChatPage(QWidget):
         self.bottom.setVisible(not locked)
         if changed or locked:
             self.render()
+        if not locked and self.attention_ready:
+            self.sync_inbox(state)
         self.controls()

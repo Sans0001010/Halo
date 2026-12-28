@@ -4,6 +4,7 @@ import secrets
 import time
 from life import Life
 from gpt_host import GPTService
+from attention import Attention
 from inference import LocalWriter
 from platform_halo import Platform
 from senses import Senses
@@ -31,6 +32,7 @@ class Workspace:
         self.recognizer = LocalInput()
         self.writer = LocalWriter()
         self.cloud = GPTService(self, folder)
+        self.attention = Attention(self)
         self.desktop_seen = time.monotonic()
         self.listen_ticket = None
         self.transcribing = False
@@ -69,14 +71,15 @@ class Workspace:
             self.stop(cancel_writer=False)
         if now - self.last_tick >= 1:
             self.last_tick = now
-            self.life.tick()
+            self.attention.tick()
 
     def enrich(self, role, view):
         if role == 'phone' and not self.pair.companion:
             return
         if role == 'desktop':
             self.desktop_seen = time.monotonic()
-            view.update(gpt={} if self.guest or self.privacy else self.cloud.view(),
+            view.update(attention={} if self.guest or self.privacy else self.attention.view(view["audio"]),
+                        gpt={} if self.guest or self.privacy else self.cloud.view(),
                         writer={} if self.guest or self.privacy else self.writer.view(),
                         senses=self.senses.view('desktop'),
                         platform={} if self.guest else self.platform.view('desktop'))
@@ -105,7 +108,7 @@ class Workspace:
         actual = self.authorized(role, name)
         action, params = body["action"], body["data"]
         require(type(action) is str and len(action) <= 42 and type(params) is dict)
-        if name in ('platform', 'senses', 'writer', 'gpt') and actual != 'desktop':
+        if name in ('platform', 'senses', 'writer', 'gpt', 'attention') and actual != 'desktop':
             raise Denied('仅限电脑。')
         if name == 'senses':
             result = self.senses.act(action, params, actual)
@@ -114,6 +117,10 @@ class Workspace:
             return result
         if self.guest:
             raise Denied('访客模式已隐藏私人信息。')
+        if name == 'attention':
+            return self.attention.act(action, params)
+        if actual == 'desktop' and action in ('ask','chat','arm','add','record','task'):
+            self.attention.last_input = self.life.clock()
         if name == 'gpt':
             return self.cloud.act(action, params)
         if name == 'writer':
@@ -136,6 +143,7 @@ class Workspace:
             return {}
         if name == 'life':
             result = self.life.act(action, params, actual)
+            self.attention.after_change()
             if result and result.get("stop"):
                 self.stop(cancel_writer=False)
             return result

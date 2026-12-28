@@ -25,7 +25,15 @@ class _ReminderMenu(QComboBox):
 def _task_note(task):
     pieces = ['演示'] if task.get('sample') else []
     pieces.append(task['label'])
-    if task.get('due'):
+    repeat=task.get("repeat")
+    if repeat in ("weekdays","daily"):
+        pieces.append("每天" if repeat=="daily" else "周一至周五")
+    elif repeat=="interval":
+        pieces.append(f"每 {task['interval']//60} 分钟")
+    condition=task.get("condition")
+    if condition in ("idle","game_end") and not task.get("attempts") and not task.get("reminder"):
+        pieces.append("等游戏离开前台" if condition=="game_end" else "等到空闲")
+    elif task.get('due'):
         due = datetime.fromisoformat(task['due'])
         pieces.append(due.strftime('%m 月 %d 日 %H:%M') + ' 提醒')
     if task.get('reminder'):

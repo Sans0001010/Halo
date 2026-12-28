@@ -1,8 +1,119 @@
 """User-session controls. No login task, external service or firewall change."""
 import os
 from pathlib import Path
+import threading
 import time
+from attention_windows import _display
 from desktop.open_app import open_window
+
+
+class _TrayAttention:
+    """Only an approved pending item starts the short-lived Windows worker."""
+    def __init__(self, host, image):
+        self.host = host
+        self.image = image
+        self.clicked = threading.Event()
+        self.cancel = threading.Event()
+        self.worker = self.quiet_worker = None
+        self.status = ""
+        self.status_until = self.next_check = 0
+
+    def _note(self, text):
+        self.status_until = time.monotonic() + 30
+        self.status = text
+
+    def _active(self):
+        host = self.host
+        return not (host.closing.is_set() or host.guest or host.privacy) and host.active()
+
+    def open_reminders(self):
+        if self._active():
+            self.status = ""
+            try:
+                open_window(self.host.demo, reminders=True)
+            except OSError:
+                self._note("无法打开提醒，请从 Halo 应用查看")
+
+    def _quiet(self):
+        try:
+            if self._active():
+                self.host.attention.quiet_today()
+                self._note("今天别催已开启")
+        except Exception:
+            self._note("请打开提醒，核对今天别催状态")
+
+    def quiet_today(self):
+        self.cancel.set()
+        if not self.quiet_worker or not self.quiet_worker.is_alive():
+            self.quiet_worker = threading.Thread(target=self._quiet, name="HaloQuiet", daemon=True)
+            self.quiet_worker.start()
+
+    def _deliver(self):
+        identifier = None
+        reported = False
+        check_after = 0
+        session = self.host.attention.delivery_session
+
+        def allowed():
+            nonlocal check_after
+            host = self.host
+            if self.cancel.is_set() or host.demo or host.privacy or host.guest or host.closing.is_set():
+                return False
+            owner = host.attention
+            if session != owner.delivery_session:
+                return False
+            if identifier is None:
+                options = owner.options
+                return options["enabled"] and options["notifications"] and host.active()
+            # Recheck before submission, then at most twice per second while
+            # visible. The owner also checks for a completed or canceled task.
+            now = time.monotonic()
+            if reported and now < check_after:
+                return True
+            check_after = now + .5
+            return owner.notice_allowed(identifier)
+
+        def report(ok):
+            nonlocal reported
+            if not reported:
+                reported = True
+                self.host.attention.notice_result(identifier, ok)
+                if not self.cancel.is_set():
+                    self._note("" if ok else "系统提醒未确认，请打开提醒查看")
+
+        try:
+            item = self.host.attention.take_notice() if allowed() else None
+            if item:
+                identifier = item["id"]
+                try:
+                    if allowed():
+                        _display(self.image, allowed, report, self.clicked.set)
+                finally:
+                    report(False)
+        except Exception:
+            # Keep the local entry. Never retry with an audible notification.
+            self._note("系统提醒未确认，请打开提醒查看")
+
+    def refresh(self):
+        host = self.host
+        now = time.monotonic()
+        if now >= self.status_until:
+            self.status = ""
+        if host.demo or host.privacy or host.guest or host.closing.is_set():
+            self.cancel.set()
+            self.clicked.clear()
+            return
+        if self.clicked.is_set():
+            self.clicked.clear()
+            self.open_reminders()
+        if (now < self.next_check or (self.worker and self.worker.is_alive()) or
+                (self.quiet_worker and self.quiet_worker.is_alive()) or
+                not host.attention.pending_notice):
+            return
+        self.next_check = now + 1
+        self.cancel.clear()
+        self.worker = threading.Thread(target=self._deliver, name="HaloNotice", daemon=True)
+        self.worker.start()
 
 
 def run_tray(host, server, folder, auto_open):
@@ -26,6 +137,7 @@ def run_tray(host, server, folder, auto_open):
     pen.fillRect(19, 46, 26, 3, QColor("#fff4db"))
     pen.end()
     tray = QSystemTrayIcon(QIcon(icon) if host.demo else QIcon(str(Path(__file__).parent / "web" / "halo.png")))
+    notices = _TrayAttention(host, tray.icon().pixmap(32, 32).toImage())
     menu = QMenu()
     info = menu.addAction(name)
     info.setEnabled(False)
@@ -36,6 +148,8 @@ def run_tray(host, server, folder, auto_open):
             open_window(host.demo)
 
     menu.addAction("打开 Halo 应用", open_control)
+    menu.addAction("打开提醒", notices.open_reminders)
+    quiet = menu.addAction("今天别催", notices.quiet_today)
     menu.addAction("停止播放、倒计时与生成", lambda: host.stop())
     menu.addAction("开启隐私模式", host.hide)
     menu.addAction("撤销手机配对并停止", host.revoke)
@@ -138,12 +252,17 @@ def run_tray(host, server, folder, auto_open):
 
     def refresh():
         if host.closing.is_set():
+            notices.cancel.set()
             app.quit()
             return
         if lan_server and (host.privacy or host.guest or not host.active() or time.monotonic() >= deadline):
             disable()
         toggle.setEnabled(not (host.privacy or host.guest))
+        quiet.setEnabled(not (host.privacy or host.guest))
+        notices.refresh()
         status = name + (" · 局域网 HTTPS" if lan_server else " · 仅本机")
+        if notices.status and not (host.privacy or host.guest):
+            status += " · " + notices.status
         info.setText(status)
         tray.setToolTip(status + "\n" + host.sound.message + "\n" + host.privacy_status())
 
@@ -156,5 +275,6 @@ def run_tray(host, server, folder, auto_open):
     try:
         app.exec()
     finally:
+        notices.cancel.set()
         tray.hide()
         disable()

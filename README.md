@@ -2,7 +2,7 @@
   <img src="web/halo.png" alt="Halo" width="96">
   <h1>Halo</h1>
   <p>中文优先的个人 AI 管家 · Windows 11 本地主机与 iPhone 随身端</p>
-  <a href="ios/README.md">连接手机</a> · <a href="docs/life.md">生活与待办</a> · <a href="docs/senses.md">家庭演练</a> · <a href="docs/platform.md">插件开发</a> · <a href="LICENSE">MIT</a>
+  <a href="docs/windows-native.md">Windows 应用</a> · <a href="docs/attention.md">主动提醒与记忆</a> · <a href="docs/gpt.md">GPT 与语音</a> · <a href="docs/life.md">生活与待办</a> · <a href="ios/README.md">连接手机</a> · <a href="LICENSE">MIT</a>
 </div>
 
 ![晨光山谷](web/valley.svg)
@@ -11,11 +11,14 @@ Halo 0.6 是一个本地开发版。[Windows 桌面应用](docs/windows-native.m
 
 ## 从对话开始
 
-已配置运行环境时，双击 `Start.cmd` 就能打字聊天。点「语音通话」开启一次前台对话，回答时暂停收音，切换到后台会结束。没有安全音箱档时可只看字幕。模型对话仅保留在本窗口。语音只做问答，待办与设备操作由管家单独处理。
+配置好本机运行环境后，双击 `Start.cmd` 或 `release\HaloAssistant\Halo.exe`。要先体验应用内提醒，可用 `Demo.cmd` 打开独立无声版，在对话里输入「十秒后提醒我喝水」。无需模型或云账户。
 
-在「设置与工具 → GPT 与语音」可以启用 [OpenAI 文字问答和实时语音](docs/gpt.md)。密钥只填在 Windows 设置页。核对余额后才可发起付费调用，确认到期或费用不明时暂停。Halo 不会自动充值。
+- 输入「明天下午三点提醒我去拿快递」「每隔两个小时提醒我起来活动一下」或「记住我喜欢早上散步」。提醒卡片可直接完成、稍后或选择「今天别催」。[主动提醒与记忆](docs/attention.md)说明了追问、过期、记忆分享和遗忘规则。
+- 打开「设置与工具 → 主动提醒与记忆」，查看当前情境及投递记录。个人版可授权 Windows 静音通知和电脑使用状态。允许判断电脑状态后，还可开启语音提醒和日间问候。这四项默认关闭。语音提醒只使用已确认的音箱和通用短句。
+- 输入框留空时点「语音通话」，授权后按轮次交谈。回答时暂停收音，切到后台会结束。音箱未就绪时可只看字幕。语音通话只做问答。
+- 「设置与工具 → GPT 与语音」可启用 [OpenAI 文字问答和实时语音](docs/gpt.md)。付费调用需要手动核对余额。GPT 文字工具可提出建议，须在对话中另行确认。每条长期记忆默认仅保存在本机。
 
-`Demo.cmd` 会打开无声版。输入「今天有什么安排？」查看示例待办。要试声音控制，点输入框左下角的加号，选「声音与手机」。其他功能在「设置与工具」。详见[使用和构建说明](docs/windows-native.md)。
+要试声音控制，点输入框左下角的加号，选「声音与手机」。关掉窗口后主机仍在托盘运行。如需停止提醒和主机，选择托盘的「停止并退出」。详见[使用和构建说明](docs/windows-native.md)。
 
 ## 首次配置无声演示
 
@@ -42,7 +45,7 @@ python -m venv .venv
 
 [Halo iOS](ios/README.md) 使用 SwiftUI 和 URLSession，部署目标为 iOS 18.4。手机原生控件直接调用主机的 JSON 接口。日常遥控只有试听、调音、停止和保存权限，接续本地指令和普通待办须在电脑核准时单独勾选。
 
-- 在 [GitHub Actions](https://github.com/Sans0001010/Halo/actions/workflows/iphone.yml) 手动选择 `simulator` 模式，标准 macOS 运行器会选择可用的 iPhone、启动 Apple 模拟器并执行 XCUITest。截图见该次运行的 `Halo-Simulator` 附件。只用合成数据，不连接家庭主机，也不需要 Apple 开发者账号。
+- 在 [GitHub Actions 工作流](.github/workflows/iphone.yml) 手动选择 `simulator` 模式，标准 macOS 运行器会选择可用的 iPhone、启动 Apple 模拟器并执行 XCUITest。截图见该次运行的 `Halo-Simulator` 附件。只用合成数据，不连接家庭主机，也不需要 Apple 开发者账号。
 - 有 Mac 时可在 Xcode 运行 Halo 方案，加入 `-HaloSimulatorDemo` 参数进入同样的离线演练。模拟器测试与真机测试分开记录。GitHub 托管运行器提供自动化和截图，无法在 Windows 上实时点击它的屏幕。
 - `device` 模式保留按需构建设备包的能力。该模式只编译未签名的 iPhoneOS IPA，不安装和发布。实机连接前分别核对开发签名、家庭内网地址和证书信任。仅由机主主动开启 HTTPS，监听最长 30 分钟，配对最长 20 分钟。电脑需要 cryptography，离线二维码可选 opencv-python。
 

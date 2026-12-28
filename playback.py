@@ -67,6 +67,7 @@ class Sound:
         self.state, self.message = "idle", "尚未试听"
         self.due = 0
         self.source = None
+        self.assistant_result = None
 
     def blank(self):
         return dict(alias="电脑房音箱", device_id=None, volume=3, limit=20, reference=None,
@@ -192,7 +193,7 @@ class Sound:
                     self.state, self.message = "failed", str(exc)
         self.morning.finish(claim, "text_only")
 
-    def play(self, delay, source, claim=None, reply=None):
+    def play(self, delay, source, claim=None, reply=None, *, ready=None, time_allowed=None):
         level(delay, 0, 90 if source == "desktop" else 0)
         require(not self.worker or not self.worker.is_alive(), "已有播放或正在停止，请稍后再试。")
         p = self.current.copy() if claim or reply else self.current
@@ -205,10 +206,10 @@ class Sound:
         self.broadcasting = bool(claim or reply)
         self.cancel = threading.Event()
         self.worker = threading.Thread(target=self._run, daemon=True,
-                                       args=(p, self.profile, self.cancel, self.due, claim, reply))
+                                       args=(p, self.profile, self.cancel, self.due, claim, reply, ready, time_allowed, self.run_id))
         self.worker.start()
 
-    def _run(self, p, profile, cancel, due, claim, reply):
+    def _run(self, p, profile, cancel, due, claim, reply, ready=None, time_allowed=None, run_id=None):
         started = False
         result = "audio_error"
         ref = p["reference"]
@@ -216,6 +217,9 @@ class Sound:
 
         def gain():
             # Stop and Windows routing checks must never block behind a web request.
+            if time_allowed and not time_allowed():
+                cancel.set()
+                return 0
             value = min(p["limit"], p["volume"])
             if started and not (claim or reply) and not cancel.is_set():
                 self.tested = (p["device_id"], profile, value, heard_level)
@@ -245,6 +249,8 @@ class Sound:
                     clip = self.voice.clips.get("morning" if claim else "preview", b"")
                     if reply and not self.demo:
                         clip = reply if isinstance(reply, LivePCM) else self.voice.reply(reply)
+                        if ready and not cancel.is_set() and not ready():
+                            cancel.set()
                         if cancel.is_set() or self.fault(p, self.adapter.devices()):
                             result = "device_changed"
                             break
@@ -270,6 +276,8 @@ class Sound:
                 else:
                     self.state, self.message, self.tested = "failed", ERRORS.get(result, ERRORS["audio_error"]), None
             outcome = result if result in ("completed", "stopped") else "failed"
+            if ready:
+                self.assistant_result = (run_id, outcome == "completed")
             if claim:
                 self.morning.finish(claim, outcome)
             self.store.audit("engine", "playback", outcome)

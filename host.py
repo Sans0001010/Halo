@@ -32,7 +32,7 @@ FILES = {
     "/style.css": ("style.css", "text/css"),
 }
 ROUTES = {
-    **{("POST", "/v1/work/" + k):(k,"action data") for k in ("life","senses","platform","speech","writer","gpt")},
+    **{("POST", "/v1/work/" + k):(k,"action data") for k in ("life","senses","platform","speech","writer","gpt","attention")},
     ("POST", "/v1/voice/preset"): ("preset", "name"),
     ("POST", "/v1/voice/preview"): ("preview", "delay"),
     ("POST", "/v1/audio/volume"): ("volume", "volume"),
@@ -74,6 +74,7 @@ class Host(Workspace):
             self.epoch = secrets.token_hex(12)
             self.listen_ticket = None
             self.cloud.stop()
+            self.attention.silence()
             self.sound.stop()
             if cancel_writer:
                 self.writer.stop()
@@ -86,6 +87,7 @@ class Host(Workspace):
             self.writer.stop(clear=True)
             self.cloud.stop(clear=True)
             self.cloud.budget.invalidate()
+            self.attention.revoke()
             self.life.invalidate()
 
     def tick(self):
@@ -157,11 +159,11 @@ class Host(Workspace):
                 require(self.seen[key] == fingerprint, "同一操作编号不可更换参数。")
                 return self.snapshot(role)
             if action in ("preview", "preset", "event", "replay", "volume", "save", "limit", "default",
-                          "life","senses","platform","speech","writer","gpt"):
+                          "life","senses","platform","speech","writer","gpt","attention"):
                 require(equals(self.epoch, epoch), "电脑端状态已变化，请核实后重试。")
             result = None
             try:
-                if action in ("life","senses","platform","speech","writer","gpt"):
+                if action in ("life","senses","platform","speech","writer","gpt","attention"):
                     result = self.module(action,body,role,token) or {}
                 else:
                     self.check_audio_policy(action)
