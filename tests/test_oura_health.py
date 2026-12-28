@@ -39,6 +39,31 @@ class Health(unittest.TestCase):
                     api,"browser_code",return_value=("fake",got)):
                 self.assertEqual(api.connect("client","secret","full")["scopes"],["daily","heartrate"])
 
+    def test_prefixed_oura_grants_across_consent_exchange_and_refresh(self):
+        full = set(data.profiles["full"])
+        scopes = ["extapi:"+k for k in sorted(full)]
+        scopes[scopes.index("extapi:spo2")] = "extapi:spo2Daily"
+        got = []
+        url = "/oura/callback?state=s&code=fake&scope=extapi%3Adaily+extapi%3Aspo2Daily"
+        self.assertEqual(api.callback(url,"localhost:8879","s","full",got),"fake")
+        self.assertEqual(got,["daily","spo2"])
+        for raw in [scopes, " ".join(scopes), " ".join(scopes).replace("spo2Daily","spo2")]:
+            with patch.object(api,"request",return_value={**self.token,"scope":raw}):
+                account=api.issue("client","secret",mode="full")
+                self.assertEqual(set(account["scopes"]),full)
+                refreshed=api.fresh(dict(account,expires=0),lambda grant: None)
+                self.assertEqual(set(refreshed["scopes"]),full)
+        self.assertEqual(api.grants("extapi:daily",["daily"]),["daily"])
+        self.assertEqual(api.grants("extapi:daily daily extapi:heartrate",full),["daily","heartrate"])
+
+    def test_prefixed_grants_still_require_permission(self):
+        for raw in ["extapi:daily extapi:email","extapi:other","extapi:extapi:daily",
+                    "foreign:daily","daily:extra",["daily",None], "daily extapi:", ""]:
+            with self.subTest(raw=raw),self.assertRaises(api.LinkError):
+                api.grants(raw,["daily"])
+        with self.assertRaises(api.LinkError):
+            api.grants("extapi:daily extapi:unknown",data.profiles["full"])
+
     def test_incomplete_response_reports_stage_without_secrets(self):
         for field,label in [("access_token","访问令牌"),("token_type","令牌类型"),("expires_in","有效期"),
                             ("refresh_token","刷新令牌"),("scope","权限")]:

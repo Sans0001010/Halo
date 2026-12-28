@@ -35,9 +35,18 @@ def scope_set(value):
         value = re.split(r"[\s,]+", value.strip())
     if type(value) not in (list, tuple) or not value or len(value) > 32:
         return set()
-    if not all(type(k) is str and re.fullmatch("[a-z0-9_]+", k) for k in value):
-        return set()
-    return set(value)
+    # In responses Oura can namespace each scope. Requests use the bare names.
+    result = set()
+    for item in value:
+        if type(item) is not str:
+            return set()
+        key = item.removeprefix("extapi:")
+        if key == "spo2Daily":
+            key = "spo2"
+        if not re.fullmatch("[a-z0-9_]+", key):
+            return set()
+        result.add(key)
+    return result
 
 
 def queries(mode, granted, now):

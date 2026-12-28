@@ -177,7 +177,8 @@ class RateLimited(LinkError):
 
 def grants(raw, allowed):
     granted=scope_set(raw)
-    check(granted,"Oura 未返回有效权限。请在授权页选择需要的数据。")
+    check(raw,"Oura 返回了空权限。请重新授权并选择需要的数据。")
+    check(granted,"Oura 返回的权限格式无法识别。未保存本次授权。")
     check(granted.issubset(allowed),"Oura 返回了所选范围以外的权限，请核对授权页。")
     return sorted(granted)
 
