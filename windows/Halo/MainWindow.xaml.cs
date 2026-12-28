@@ -231,6 +231,12 @@ public sealed partial class MainWindow : Window {
         bool first=locked;locked=false;Guard.Visibility=Hide;Dialogue.Visibility=hub==""?Show:Hide;
         if(voiceOn && (old.B("cloud")!=Cloud || !d.B("voice_ready")&&Cloud&&!d.B("busy")))EndCall();
         var sharing=Shared();
+        foreach(var session in Sessions){
+            if(!d.B("continuous")||!session.SummaryShares.IsSubsetOf(sharing)){
+                session.Summary="";session.SummaryShares.Clear();
+                if(!d.B("continuous"))session.Summarized=0;
+            }
+        }
         foreach(var t in Sessions.SelectMany(t=>t.Turns))
             if(t.ModelContext!=""&&!t.Shared.IsSubsetOf(sharing)){t.Mode="revoked";t.ModelContext="";t.Review=null;}
         Engine.Text=Demo?"无声演示":Cloud?"GPT":"连接 GPT";
@@ -269,10 +275,11 @@ public sealed partial class MainWindow : Window {
         Wave.Visibility=voice?Show:Hide;Arrow.Visibility=voice?Hide:Show;Arrow.Glyph=busy?"\uE71A":"\uE74A";
         string name=voice?"语音通话":busy?"停止生成":"发送";
         AutomationProperties.SetName(Send,name);
-        ToolTipService.SetToolTip(Send,name);Send.IsEnabled=Active&&!submitting;
+        ToolTipService.SetToolTip(Send,name);Send.IsEnabled=Active&&(!submitting||pending?.Compacting==true);
     }
     async void SendClick(object s,RoutedEventArgs e){
         if(pending!=null){
+            if(pending.Compacting)pending.Cancelled=true;
             if(pending.Request!="")await Act(pending.Mode=="model"?"writer":"gpt","cancel");
         }else if(string.IsNullOrWhiteSpace(Entry.Text))await CallDialog();
         else await Submit();

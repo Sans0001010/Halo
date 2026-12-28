@@ -36,7 +36,7 @@ _PCM = {"type": "audio/pcm", "rate": 24000}
 _INPUT_LIMIT = 3000
 _SECRET = re.compile(r"(?i)(?:\bauthorization\s*[:：]|\bbearer\s+\S+|\bsk-[a-z0-9_-]{8,})")
 _INSTRUCTIONS = (
-    "你是 Halo。用自然的中文像朋友一样接着聊，直接回应刚才的问题，不重复身份和套话。每轮只说一两个重点，必要时再追问。"
+    "你是 Halo。像熟悉的朋友一样用中文自然接话，跟着用户的语气和话题走。"
     "之前的助手发言只供理解追问。听不清就请用户重说。"
     "不要索取密钥或密码。你只能给口头建议，没有设备、账户或操作权限，不能声称已执行动作。"
 )
@@ -88,9 +88,9 @@ def _session(propose=False,automatic=False):
     return {
         "type": "realtime", "output_modalities": ["audio"],
         "instructions": (_INSTRUCTIONS if not propose else
-            "你是 Halo，自然简短地用中文接着聊。结合上一轮判断意图，追问时带上目标，别机械索要时间。"
-            "需要提醒、记忆、待办或主动监督时可以调用一个工具拟议，所有参数用字符串。"
-            "用 start_coaching 提议监督，沿用上一轮原始标题，日期不明先提议 today。仅当前用户语音能发起建议。"
+            "你是 Halo，用户的私人管家。像熟悉的朋友一样自然接话，有自己的看法。听懂玩笑和情绪，闲聊就好好聊。"
+            "用户明确交代事情再用工具。"
+            "用上轮回答理解指代，只有当前用户能授权操作。"
             + ("机主允许直接办理明确交代的普通待办、提醒、非敏感记忆与跟进。action_scope 填 direct，reply 简洁复述目标，方便用户接着说。"
                "讨论、引用、否定、旁人声音或不明确时不要操作，直接口头追问必要条件。敏感变更只能填 review。"
                "不要索取凭据，不要提前声称已完成。" if automatic else

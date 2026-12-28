@@ -141,13 +141,27 @@ class FunctionStreamTests(OfflineTransport, unittest.TestCase):
 
     def test_direct_tool_has_separate_strict_schema_and_receipt(self):
         self.body=client.payload("记一下画海报",[],tools=True,agent=True,automatic=True)
-        args=dict(title="画海报",action_scope="direct",reply="海报记下了。")
+        args=dict(title="画海报",action_scope="direct",reply="海报记下了。",if_unavailable="海报要安排在今天吗？")
         stream=events("add_task",args)
         stream[-1]["response"]["tools"]=self.body["tools"]
         self.prepare(wire(stream))
         value=self.invoke()
+        self.assertEqual(value["alternative"],args.pop("if_unavailable"))
         self.assertEqual(value["tool"]["args"],args)
         self.assertEqual(value["cost_micros"],61)
+
+    def test_unavailable_action_has_gpt_followup_no_action_or_second_call(self):
+        self.body=client.payload("再陪我聊聊",[],tools=True,agent=True,automatic=True)
+        args=dict(title="画海报",action_scope="direct",reply="海报记下了。",if_unavailable="你刚才想聊哪一部分？")
+        stream=events("add_task",args)
+        stream[-1]["response"]["tools"]=self.body["tools"]
+        self.prepare(wire(stream))
+        value=self.invoke()
+        self.assertTrue(value["blocked"])
+        self.assertNotIn("tool",value)
+        self.assertEqual(value["text"],args["if_unavailable"])
+        self.assertNotIn(args["reply"],str(value))
+        self.assert_one_attempt()
 
     def test_no_tool_regular_text_still_streams(self):
         self.body = client.payload('你好', [], tools=True)

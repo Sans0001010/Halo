@@ -60,11 +60,8 @@ public sealed partial class MainWindow{
             if(mode=="model"&&!state["writer"].B("available")){Toast("本地模型还未就绪。");return;}
             if(mode is not ("gpt" or "weather" or "direct" or "task" or "model")){Toast("请检查本机主机版本。");return;}
             if(retry!=null)c.Turns.Remove(retry);
-            // Never echo locally retrieved private results. Keep model responses and proposals
-            // paired with the original user turn, including clarifications and corrections.
-            var context=c.Turns.Where(t=>!t.Error&&t.Query!=""&&t.Shared.IsSubsetOf(Shared())&&
-                (mode=="gpt"?t.ModelContext!=""&&t.Mode!="revoked":t.Mode==mode&&t.Reply!=""))
-                .TakeLast(3).Select(t=>new{q=t.Query,a=mode=="gpt"?t.ModelContext:t.Reply}).ToArray();
+            var localContext=c.Turns.Where(t=>mode=="model"&&!t.Error&&t.Query!=""&&
+                t.Mode=="model"&&t.Reply!="").TakeLast(3).Select(t=>new{q=t.Query,a=t.Reply}).ToArray();
             var lastPrompt=c.Turns.LastOrDefault();
             string? opener=lastPrompt?.Mode=="prompt"&&lastPrompt.Prompt.B("smart")?lastPrompt.Prompt.S("id"):null;
             var t=pending=new Turn(q,mode){Shared=Shared()};stream=null;Append(t);
@@ -87,7 +84,9 @@ public sealed partial class MainWindow{
                 Finish(answer.S("reply"));return;
             }else{
                 var data=new Dictionary<string,object>{{"text",q}};
-                if(context.Length>0)data["context"]=context;
+                if(mode=="gpt")await PrepareContext(c,t,data);
+                else if(localContext.Length>0)data["context"]=localContext;
+                if(!Active||pending!=t||revision!=rev)return;
                 if(mode=="gpt"&&opener!=null)data["opener"]=opener;
                 answer=await Request(cloud?"gpt":"writer","ask",data);
             }
@@ -104,7 +103,7 @@ public sealed partial class MainWindow{
         }finally{submitting=false;Controls();InputFocus();}
     }
     void Collect(){
-        if(pending is not {} t||t.Request=="")return;
+        if(pending is not {} t||t.Request==""||t.Compacting)return;
         bool local=t.Mode=="model";var job=state[local?"writer":"chat"];
         if(job.S(local?"generation":"id")!=t.Request){Finish("本轮已结束。",true);return;}
         string response=job.S(local?"answer":"text");
@@ -125,7 +124,10 @@ public sealed partial class MainWindow{
         }
         if(job?["review"]!=null){t.Mode="proposal";t.Review=job["review"];t.ModelContext=t.Review.S("reply")+"（仅提议，尚未确认）";}
         else if(job.B("executed")){t.Mode="tool";t.ModelContext=job.S("spoken");}
-        else if(job.B("local_only"))t.Mode="tool";
+        else if(job.B("local_only")){
+            t.Mode="tool";t.NotApplied=true;
+            if(job.B("clarification"))t.ModelContext=response+"（本轮没有执行操作）";
+        }
         else if(t.Mode=="gpt")t.ModelContext=response;
         else if(t.Mode=="weather")t.ModelContext="天气查询，日期偏移 "+current.Day+" 天。";
         Finish(response!=""?response:job.S("error"),response=="");

@@ -236,6 +236,22 @@ public sealed partial class MainWindow{
             await Request("speech","replies",new{enabled=false});
             await TypeTest("这次只看文字","gpt");
             Assert(state["chat"].S("play_id")=="","read off");
+            await Request("gpt","continuous",new{enabled=true,confirmed=true});
+            Assert(state.B("continuous"),"continuous context granted");
+            SwitchTo(primary=new());
+            for(int i=0;i<18;i++)current.Turns.Add(new Turn(i==0?"最初那幅画":"第"+i+"轮","gpt"){Reply="鹿",ModelContext="鹿"});
+            await TypeTest("还记得最早那一轮吗","gpt");
+            Assert(current.Turns.Last().Reply.Contains("一只鹿")&&current.Summary=="","no 3 or 12 turn cutoff");
+            current.Turns.Add(new Turn("旧目标松林","gpt"){ModelContext="计划",Reply="计划"});
+            current.Turns.Add(new Turn("查本机","tool"){Reply="私人结果不共享"});
+            for(int i=0;i<27;i++)current.Turns.Add(new Turn("画布"+i,"gpt"){ModelContext=new string('画',190),Reply="色彩"});
+            current.Turns.Add(new Turn("刚刚讨论的颜色","gpt"){ModelContext="青绿",Reply="青绿"});
+            await TypeTest("接着说松林","gpt");
+            Assert(current.Turns.Last().Reply.Contains("青绿")&&current.Summary.Contains("松林")&&
+                   current.Summarized>0&&current.Turns.Count==50&&current.Turns.All(t=>t.Reply!="内部草稿"),
+                   "compaction retains transcript, private results excluded, recent turn kept");
+            var longSession=current;CreateChild();
+            Assert(current!=longSession&&current.Summary==""&&current.Turns.Count==0,"independent child summary");
             SwitchTo(primary=new());var audible=CallDialog();await Task.Delay(540);
             timer.Interval=TimeSpan.FromMilliseconds(150);timer.Start();Press(ButtonNamed(modal!,"开始通话")!);
             for(int i=0;i<65&&current.Turns.Count==0;i++)await Task.Delay(90);

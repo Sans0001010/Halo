@@ -58,7 +58,7 @@ class GPTService:
                 or h.closing.is_set() or h.epoch != turn[2] or time.monotonic()-turn[1] > 120
                 or time.monotonic()-h.desktop_seen > 3.5 or self.monitoring() or h.listen_ticket
                 or h.transcribing or self.job["busy"] or sound.cancel or job["error"]
-                or job.get("local_only") or job.get("review") or job.get("decision")
+                or (job.get("local_only") and not job.get("clarification")) or job.get("review") or job.get("decision")
                 or not getattr(sound.voice, "mandarin", None)):
             return {}
         # Speak the assistant's response only, excluding private local receipts and
@@ -183,6 +183,16 @@ class GPTService:
             result["use_question"]=follow
             h.attention.last_input=h.life.clock()
             return result
+        if action == "continuous" and set(params)=={"enabled","confirmed"} and params["confirmed"] is True:
+            self.budget.continuous(params["enabled"])
+            return {}
+        if action == "compact":
+            state=self.view()
+            require(state.get("text_ready"),state.get("reason") or "当前暂时无法整理前文。")
+            require(state.get("continuous") and set(params)=={"context","summary"}, "请先启用连续对话。")
+            remaining=state["remaining"] if state.get("provider") else min(state["remaining"],state.get("balance") or 0)
+            require(remaining >= 2*gpt_text.RESERVE_MICROS, "本月剩余额度不足以整理前文并回答，未发起请求。")
+            return self._start(gpt_text.compact_payload(params["context"],params["summary"]), compact=True)
         if action == "weather":
             import weather
             return weather.start(self,params)
@@ -205,11 +215,12 @@ class GPTService:
         elif action == "confirm" and set(params) == {"balance", "confirmed"}:
             self.budget.confirm(params["balance"], confirmed=params["confirmed"])
             self.failed = False
-        elif action == "ask" and "text" in params and set(params)<={"text","context","opener"}:
+        elif action == "ask" and "text" in params and set(params)<={"text","context","opener","summary"}:
             h.attention.review = None
             body = gpt_text.payload(params["text"], params.get("context", []),
                                     tools=h.attention.options["tools"],
                                     memory=h.attention.shared(), now=h.life.clock(),agent=True,
+                                    continuous=self.view().get("continuous",False),summary=params.get("summary",""),
                                     automatic=h.attention.options["direct_actions"])
             signals=h.attention.companion.foreground()
             if signals:
@@ -272,7 +283,7 @@ class GPTService:
             result = self._start(pcm, voice=True, route=route, context=context)
             return dict(h.snapshot("desktop"), result=result)
 
-    def _start(self, payload, *, voice=False, route=None, context=None, background=None, forecast=None):
+    def _start(self, payload, *, voice=False, route=None, context=None, background=None, forecast=None, compact=False):
         state = self.view()
         require(not self.running and state["voice_ready" if voice else "text_ready"], state["reason"])
         cancel = threading.Event()
@@ -285,6 +296,12 @@ class GPTService:
         work = dict(_empty(), id=secrets.token_hex(16), busy=True)
         if background:
             work["decision"]=background
+        elif compact:
+            if self.host.sound.source=="chat" and self.host.sound.cancel:
+                self.host.sound.stop()
+            self.read_turn=None
+            work["compacting"]=True
+            self.chat=work
         elif forecast:
             work=forecast
             work.update(text="",busy=True)
@@ -319,7 +336,7 @@ class GPTService:
         def on_text(delta):
             with h.lock:
                 guard()
-                if not work.get("interrupted"):work["text"] += delta
+                if not (work.get("interrupted") or work.get("compacting")):work["text"] += delta
 
         def on_audio(chunk):
             with h.lock:
@@ -342,6 +359,7 @@ class GPTService:
         watchdog = threading.Timer(39, timeout)
         watchdog.daemon = True
         amount, answer, detail, tool = None, "", "", None
+        result = {}
         try:
             watchdog.start()
             with h.lock:
@@ -385,6 +403,11 @@ class GPTService:
                     error = "本次请求已停止。"
                 elif voice and work.get("interrupted"):
                     answer=""
+                elif work.get("compacting"):
+                    import gpt_tools
+                    if (tool or epoch!=h.epoch or not h.active() or not answer.strip()
+                            or len(answer.encode())>4096 or gpt_tools.has_credentials(answer)):
+                        error="前文没有整理好，原对话已保留。"
                 elif work.get("decision"):
                     if tool or epoch!=h.epoch:
                         error="本次判断失效。"
@@ -415,7 +438,7 @@ class GPTService:
                                     automatic=h.attention.options["direct_actions"] and
                                         "action_scope" in payload["tools"][0]["parameters"]["properties"])
                     except (ValueError, KeyError, TypeError, InterruptedError):
-                        answer = "未执行 · 请核对目标、时间和工具权限。"
+                        answer = result.get("alternative") or "这项操作还没办成，请再说一下要处理的具体事项。"
                         work["local_only"] = True
                 elif not answer:
                     error = "本次未返回可显示的回答。"
@@ -426,6 +449,9 @@ class GPTService:
                     if error:
                         answer+="\n"+error
                     error=""
+                if (not error and work.get("local_only") and result.get("alternative")
+                        and answer==result["alternative"]):
+                    work["clarification"]=True
                 work.update(busy=False, text="" if error else answer, error=error)
                 self.running = None
                 if weather_plan:

@@ -80,8 +80,15 @@ _INTENT = {
 }
 
 
+_PRIVATE_VALUE = re.compile(
+    r"(?:密码|验证码|口令|身份[证證](?:号)?|银行卡(?:号)?|密钥|password|passcode|api[ _-]?key)"
+    r"\s*(?:[=:]\s*\S|(?:是|为|改成|设为)\s*\S|[a-z0-9_!@#$%*.-]{4,})|"
+    r"[0-9]{4,}\s*(?:是|为)?(?:我的)?(?:验证码|密码|口令)|\b\d{15,19}[Xx]?\b", re.I)
+
+
 def has_credentials(text):
-    return bool(_CREDENTIAL.search(normalize("NFKC", text)))
+    value = normalize("NFKC", text)
+    return bool(_CREDENTIAL.search(value) or _PRIVATE_VALUE.search(value))
 
 
 def _unsafe(text):
@@ -179,9 +186,10 @@ class ProposalStream:
     def __init__(self, body):
         import dialogue
         self.enabled = "tools" in body
-        self.automatic = self.enabled and body["tools"] == schemas(dialogue.DIRECT_FIELDS)
+        self.automatic = self.enabled and body["tools"] == schemas(dialogue.TEXT_DIRECT_FIELDS)
+        self.alternative = ""
         self.agent = self.automatic or self.enabled and body["tools"] == schemas(dialogue.FIELDS)
-        self.functions = dialogue.DIRECT_FIELDS if self.automatic else dialogue.FIELDS if self.agent else _FUNCTIONS
+        self.functions = dialogue.TEXT_DIRECT_FIELDS if self.automatic else dialogue.FIELDS if self.agent else _FUNCTIONS
         self.lines = dialogue.user_lines(body)
         if self.enabled and (body["tools"] != schemas(self.functions) or body.get("parallel_tool_calls") is not False
                              or body.get("tool_choice") != "auto"):
@@ -272,6 +280,13 @@ class ProposalStream:
                 args=loads(self.arguments)
                 if not isinstance(args,dict) or ("action_scope" in args)!=self.automatic:
                     raise NotRequested()
+                if self.automatic:
+                    alternative = args.pop("if_unavailable", None)
+                    if (not isinstance(alternative, str) or not 0 < len(alternative.strip()) <= 160
+                            or not alternative.isprintable() or has_credentials(alternative)):
+                        raise NotRequested()
+                    if not _unsafe(alternative):
+                        self.alternative = alternative
                 return validated(self.identity[2], args, self.lines)
             except ValueError:
                 raise NotRequested() from None

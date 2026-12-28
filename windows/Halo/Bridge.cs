@@ -34,12 +34,15 @@ internal sealed class Conversation {
     public long Day;
     public bool Waiting, Follow;
     public List<Turn> Turns=new();
+    public string Summary="";
+    public int Summarized;
+    public HashSet<string> SummaryShares=new();
     public DateTime Stamp=DateTime.Now;
     public string Title=>Turns.FirstOrDefault()?.Query is {Length:>0} q?q.Replace('\n',' '):Turns.Count>0?"Halo 的提醒":Draft;
 }
 internal sealed class Turn(string q,string mode){
     public string Query=q, Mode=mode, ModelContext="", Reply="", Request="", Forecast="";
     public JsonNode? Card, Prompt, Review;
-    public bool Error;
+    public bool Error,Compacting,Cancelled,NotApplied;
     public HashSet<string> Shared=new();
 }

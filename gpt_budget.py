@@ -147,7 +147,7 @@ class Budget:
                 reason = "已核对的可用余额不足，不会自动充值。"
             elif closing_month:
                 reason = "即将跨月，请在下月重新核对余额。"
-        return dict(enabled=data["enabled"], provider=bool(data.get("provider")),
+        return dict(enabled=data["enabled"], provider=bool(data.get("provider")), continuous=data.get("continuous") is True,
                     suspended=bool(data.get("suspended")), has_key=bool(data["credential"]), ready=not reason,
                     reason=reason, month=month, limit=limit, spent=spent, reserved=reserved,
                     remaining=remaining, balance=balance, expires_in=witness["expires"]-stamp if witness else 0,
@@ -217,11 +217,19 @@ class Budget:
                 raise _Blocked("请先结束本次请求并核实费用，再更换密钥。")
             # Nested protection keeps the secret encrypted even in a decoded snapshot.
             data["credential"] = protect(key.encode("ascii")).hex()
+            data["continuous"] = False
             if data.get("provider"):
                 data.update(provider=False,enabled=False,suspended=False)
             data["witness"] = None
 
         self._run(save, create=True)
+
+    def continuous(self, enabled):
+        def change(data, timing):
+            if type(enabled) is not bool or data["pending"] or not data["enabled"]:
+                raise _Blocked("请先结束当前请求并启用 GPT。")
+            data["continuous"] = enabled
+        self._run(change)
 
     def use_provider(self):
         """Use the issuer's credit controls plus Halo's existing monthly ceiling."""

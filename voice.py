@@ -47,8 +47,7 @@ def reply_parts(text):
         return []
     text = normalize("NFKC", text)
     if has_credentials(text) or re.search(
-            r"验证码|密码|助记词|口令|私钥|密钥|身份证|银行卡|病历|信用卡|"
-            r"\b(?:password|passcode|OTP|API key)\b|(?:\d[ -]*){7}", text, re.I):
+            r"助记词|私钥|病历|(?:\d[ -]*){7}|\bOTP\s*[:=]\s*\S+", text, re.I):
         return []
     lines = []
     fence = None

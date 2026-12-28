@@ -110,6 +110,19 @@ d.main()
             return actual(op,**fields)
         def respond(key,body,emit):
             q=body["input"][-1]["content"]
+            if "内部中文摘要" in body.get("instructions",""):
+                assert "tools" not in body and "旧目标松林" in str(body["input"])
+                assert "私人结果不共享" not in str(body["input"])
+                emit("内部草稿")
+                return dict(text="前期目标是完成松林系列。",cost_micros=500)
+            if q=="接着说松林":
+                assert "前期目标是完成松林系列" in str(body["input"])
+                assert "刚刚讨论的颜色" in str(body["input"])
+                assert "私人结果不共享" not in str(body["input"])
+                return dict(text="松林的底色就用刚才选的青绿。",cost_micros=600)
+            if q=="还记得最早那一轮吗":
+                assert "最初那幅画" in str(body["input"])
+                return dict(text="那幅画里有一只鹿。",cost_micros=600)
             if "tools" in body:
                 def suggest(name,**args):
                     if "action_scope" in body["tools"][0]["parameters"]["properties"]:

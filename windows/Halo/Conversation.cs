@@ -63,7 +63,7 @@ public sealed partial class MainWindow {
         if(t.Prompt!=null)response.Children.Add(Sub("Halo   ·   "+DateTimeOffset.FromUnixTimeSeconds(t.Prompt.N("at")).LocalDateTime.ToString("HH:mm")));
         if(t==pending&&t.Reply==""){
             var p=Row(10);p.Children.Add(new ProgressRing{Width=18,Height=18,IsActive=true});
-            p.Children.Add(Sub(t.Mode=="weather"?"正在查天气":"正在思考",14));response.Children.Add(p);return panel;
+            p.Children.Add(Sub(t.Compacting?"正在整理前文":t.Mode=="weather"?"正在查天气":"正在思考",14));response.Children.Add(p);return panel;
         }
         string body=t.Reply;
         if(t.Card!=null&&t.Forecast!=""&&body.EndsWith(t.Forecast,StringComparison.Ordinal))body=body[..^t.Forecast.Length].TrimEnd();
@@ -73,6 +73,7 @@ public sealed partial class MainWindow {
         else a.Text=body;
         if(body!="")response.Children.Add(a);
         if(t.Card!=null)response.Children.Add(Weather(t.Card));
+        if(t.NotApplied)response.Children.Add(Sub("操作未执行",12));
         if(pending==t)return panel;
         var ops=Row(4);
         if(t.Review!=null){

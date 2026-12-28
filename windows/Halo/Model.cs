@@ -24,7 +24,14 @@ public sealed partial class MainWindow{
         if(Cloud&&!state.B("ready"))Add(Sub(state.S("reason"),13));
         if(money?["limit"]!=null)Add(Sub($"本月已用 {money.N("spent")/1e6:F4} 美元    预留 {money.N("reserved")/1e6:F2}    上限 {money.N("limit")/1e6:F0}",13));
         if(has&&(!Cloud||!money.B("provider")||!state.B("ready"))){
-            Add(Btn("使用 GPT",()=>Confirm("把你发送的对话（含提醒、任务和记忆请求）及同一对话最近三轮 GPT 问答发给 OpenAI。沿用 Halo 月上限，无需手动核对余额，不自动充值。未核实的费用仍会预留。",async ()=>await Act("gpt","use_provider",new{confirmed=true})),true));
+            Add(Btn("使用 GPT",()=>Confirm("把你发送的对话（含提醒、任务和记忆请求）及已授权的上下文发给 OpenAI。沿用 Halo 月上限，无需手动核对余额，不自动充值。未核实的费用仍会预留。",async ()=>await Act("gpt","use_provider",new{confirmed=true})),true));
+        }
+        if(Cloud){
+            bool continuous=state.B("continuous");
+            Add(Btn(continuous?"关闭连续对话":"开启连续对话",()=>Confirm(continuous?
+                "停止自动整理前文。之后仅带最近三轮问答。":
+                "按内容长度保留同一会话的 GPT 问答，接近上限时由 GPT 压缩早期内容。每次压缩最多预留 0.03 美元，计入原月预算。摘要只在当前会话使用。",
+                async()=>await Act("gpt","continuous",new{enabled=!continuous,confirmed=true}))));
         }
         if(Cloud)Add(Btn("停用 GPT",async ()=>{if(await Act("gpt","close"))Page(section);}));
         var box=new PasswordBox{PlaceholderText=has?"已保存项目密钥":"OpenAI API Key",MaxLength=4096,PasswordRevealMode=PasswordRevealMode.Hidden};
