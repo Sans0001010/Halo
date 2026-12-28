@@ -148,6 +148,7 @@ class Budget:
             elif closing_month:
                 reason = "即将跨月，请在下月重新核对余额。"
         return dict(enabled=data["enabled"], provider=bool(data.get("provider")), continuous=data.get("continuous") is True,
+                    text_model=data.get("text_model"), voice_model=data.get("voice_model"),
                     suspended=bool(data.get("suspended")), has_key=bool(data["credential"]), ready=not reason,
                     reason=reason, month=month, limit=limit, spent=spent, reserved=reserved,
                     remaining=remaining, balance=balance, expires_in=witness["expires"]-stamp if witness else 0,
@@ -229,6 +230,17 @@ class Budget:
             if type(enabled) is not bool or data["pending"] or not data["enabled"]:
                 raise _Blocked("请先结束当前请求并启用 GPT。")
             data["continuous"] = enabled
+        self._run(change)
+
+    def select_model(self, kind, model, reserve):
+        import halo_core
+        if (kind not in KINDS or type(model) is not str or not _amount(reserve)
+                or halo_core.model(kind,model)["reserve"] != reserve):
+            raise ValueError("请重新核对模型和单次预留。")
+        def change(data, timing):
+            if data["pending"] or not data["enabled"]:
+                raise _Blocked("请先结束当前请求并启用 GPT。")
+            data[kind+"_model"] = model
         self._run(change)
 
     def use_provider(self):

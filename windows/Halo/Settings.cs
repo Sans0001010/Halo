@@ -45,7 +45,7 @@ public sealed partial class MainWindow{
         switch(name){
             case "设置":
                 if(Demo)Link("\uE768","演示中心");
-                else Link("\uE8BD","GPT 与语音",value:Cloud?"GPT":"未连接");
+                else Link("\uE8BD","GPT 与语音",value:Cloud?ModelName("text"):"未连接");
                 Link("\uEA8F","主动提醒与记忆");
                 if(!Demo)Link("\uE9CA","天气与位置");
                 Link("\uE767","声音与手机");

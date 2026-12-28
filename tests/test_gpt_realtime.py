@@ -129,6 +129,20 @@ class RealtimeTests(unittest.TestCase):
         self.assertEqual([e for e in self.ws.sent if e["type"] == "response.cancel"],
                          [{"type": "response.cancel", "response_id": "r1"}])
 
+    def test_realtime_full_checks_session_and_meter(self):
+        self.turn.model="gpt-realtime-2.1"
+        self.ws.events[1]["session"]["model"]=self.turn.model
+        result=self.execute()
+        self.assertEqual(result["cost_micros"],13*32+119*4+91*64+30*24)
+        self.assertEqual(self.ws.connections[0][0],"wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1")
+
+    def test_no_silent_voice_model_substitution(self):
+        self.turn.model="gpt-realtime-2.1"
+        with self.assertRaises(g.RealtimeError):
+            self.execute()
+        self.assertFalse(self.audio)
+        self.assertFalse(any(m["type"]=="input_audio_buffer.append" for m in self.ws.sent))
+
     def test_interrupt_does_not_make_absent_receipt_free(self):
         self.cancel_midstream()
         del self.ws.events[-1]["response"]["usage"]

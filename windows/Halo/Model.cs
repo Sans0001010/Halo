@@ -1,4 +1,6 @@
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml;
+using System.Text.Json.Nodes;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -17,10 +19,42 @@ public sealed partial class MainWindow{
             finally{LocalFree(output.Pointer);}
         }finally{Array.Clear(bytes);pin.Free();}
     }
+    JsonNode? SelectedModel(string kind)=>state["models"].Rows(kind)
+        .FirstOrDefault(x=>x.S("id")==state.S(kind+"_model"));
+    string ModelName(string kind)=>SelectedModel(kind)?.S("name")??"选择型号";
+    void ModelPicker(string kind,string label){
+        var items=state["models"].Rows(kind).ToList();
+        var previous=SelectedModel(kind);
+        int index=items.FindIndex(x=>x.S("id")==state.S(kind+"_model"));
+        var picker=new ComboBox{Header=label,HorizontalAlignment=HorizontalAlignment.Stretch,
+            ItemsSource=items.Select(x=>x.S("name")).ToArray(),SelectedIndex=index,
+            IsEnabled=items.Count>0&&pending==null&&!voiceOn&&!state.B("busy")};
+        if(previous!=null)ToolTipService.SetToolTip(picker,previous.S("id"));
+        picker.SelectionChanged+=async (_,_)=>{
+            if(section!="GPT 与语音"||picker.SelectedIndex<0||picker.SelectedIndex==index||!picker.IsEnabled)return;
+            var choice=items[picker.SelectedIndex];
+            long reserve=choice.N("reserve");
+            string model=choice.S("id");
+            async Task<bool> Save()=>await Act("gpt","select_model",new{kind,model,reserve,confirmed=true});
+            if(previous==null||reserve>previous.N("reserve")){
+                Confirm($"将{label}切换到 {choice.S("name")}？\n\n每次请求最多预留 ${reserve/1e6:F2}，按实际用量结算。月上限不变。",Save);
+                return;
+            }
+            picker.IsEnabled=false;
+            if(await Save()){
+                if(section=="GPT 与语音")Page(section);
+            }else{picker.SelectedIndex=index;picker.IsEnabled=true;}
+        };
+        Add(picker);
+    }
     void ModelPage(){
         var money=state["budget"];
         bool has=money.B("has_key");
-        Add(Text(Cloud?"GPT":"连接 GPT",16,true));
+        if(Cloud){
+            ModelPicker("text","文字聊天");
+            ModelPicker("voice","实时通话");
+            Add(Sub("主动问候和前文摘要使用 GPT-5.4 mini",12));
+        }else Add(Text("连接 GPT",16,true));
         if(Cloud&&!state.B("ready"))Add(Sub(state.S("reason"),13));
         if(money?["limit"]!=null)Add(Sub($"本月已用 {money.N("spent")/1e6:F4} 美元    预留 {money.N("reserved")/1e6:F2}    上限 {money.N("limit")/1e6:F0}",13));
         if(has&&(!Cloud||!money.B("provider")||!state.B("ready"))){

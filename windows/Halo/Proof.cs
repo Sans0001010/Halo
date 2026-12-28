@@ -177,6 +177,20 @@ public sealed partial class MainWindow{
             Assert(children.Count==2&&current.Turns.Count==0&&Entry.Text=="","second child has independent history");
             SwitchTo(child);Assert(Entry.Text=="分支草稿","child draft restored");SwitchTo(primary);Entry.Text="";
             OpenPage("设置");await Shot("settings",options);
+            Page("GPT 与语音");await Shot("models",options);
+            Assert(Engine.Text=="GPT-5.4 mini"&&ModelName("voice")=="Realtime 2.1 mini","model names");
+            async Task PickModel(int slot,string name,string kind){
+                var picker=options!.Children.OfType<ComboBox>().ElementAt(slot);
+                picker.SelectedItem=name;
+                await Task.Delay(230);
+                if(ButtonNamed(modal!,"确认") is Button confirm)Press(confirm);
+                for(int j=0;j<30&&ModelName(kind)!=name;j++)await Task.Delay(80);
+                Assert(ModelName(kind)==name&&Engine.Text==ModelName("text"),"selected "+name);
+            }
+            await PickModel(0,"GPT-5.5","text");
+            await PickModel(1,"Realtime 2.1","voice");
+            await PickModel(0,"GPT-5.4 mini","text");
+            await PickModel(1,"Realtime 2.1 mini","voice");
             foreach(string name in new[]{"GPT 与语音","主动提醒与记忆","记忆","天气与位置","待办","权限与隐私","费用明细","提醒记录","手机配对","音色与音量上限","声音与手机"}){
                 Page(name);await Task.Delay(120);
                 Assert(options!.Children.Count>0,name);

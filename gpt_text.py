@@ -7,6 +7,7 @@ import time
 
 import gpt_tools
 import dialogue
+import halo_core
 
 MODEL = "gpt-5.4-mini-2026-03-17"
 RESERVE_MICROS = 30_000
@@ -96,8 +97,8 @@ def compact_payload(context, summary):
                     "不添加推测或授权信息。只输出摘要，控制在约 600 字内。"))
 
 
-def receipt(response):
-    if (response.get("model") != MODEL or response.get("service_tier") != "default"
+def receipt(response, model=MODEL):
+    if (response.get("model") != model or response.get("service_tier") != "default"
             or response.get("status") != "completed" or response.get("error")
             or response.get("incomplete_details") or response.get("max_output_tokens", MAX_OUTPUT) != MAX_OUTPUT):
         raise TextError()
@@ -109,12 +110,11 @@ def receipt(response):
             or not 0 <= cached <= incoming or incoming < 1 or not 1 <= outgoing <= MAX_OUTPUT
             or total != incoming + outgoing):
         raise TextError()
-    import halo_core
     try:
-        cost = halo_core.call("quote", kind="text", usage=u)
+        cost = halo_core.call("quote", kind="text", model=model, usage=u)
     except halo_core.CoreError:
         raise TextError() from None
-    if cost > RESERVE_MICROS:
+    if cost > halo_core.model("text",model)["reserve"]:
         raise TextError()
     return cost
 
@@ -138,6 +138,7 @@ class TextTurn:
                 pass
 
     def run(self, key, body, on_text):
+        model = halo_core.model("text",body.get("model"))["id"]
         deadline = time.monotonic() + 36
         try:
             proposals = gpt_tools.ProposalStream(body)
@@ -187,7 +188,7 @@ class TextTurn:
                         on_text(part)
                     elif kind == "response.completed":
                         response = event["response"]
-                        result = dict(text=answer.strip(), cost_micros=receipt(response))
+                        result = dict(text=answer.strip(), cost_micros=receipt(response,model))
                         try:
                             tool = proposals.finish(response)
                         except gpt_tools.NotRequested:

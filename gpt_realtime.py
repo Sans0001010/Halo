@@ -31,7 +31,6 @@ MAX_OUTPUT_SECONDS = 15
 MAX_INPUT_SECONDS = 8
 TIMEOUT_SECONDS = 36
 _HOST = "api.openai.com"
-_URL = f"wss://{_HOST}/v1/realtime?model={MODEL}"
 _PCM = {"type": "audio/pcm", "rate": 24000}
 _INPUT_LIMIT = 3000
 _SECRET = re.compile(r"(?i)(?:\bauthorization\s*[:：]|\bbearer\s+\S+|\bsk-[a-z0-9_-]{8,})")
@@ -106,7 +105,7 @@ def _session(propose=False,automatic=False):
     }
 
 
-def _check_session(effective,propose=False,automatic=False):
+def _check_session(effective,propose=False,automatic=False,model=MODEL):
     _require(effective["type"] == "realtime" and effective["output_modalities"] == ["audio"])
     if propose:
         expected={v["name"]:v["parameters"] for v in voice_tools(automatic)}
@@ -121,10 +120,10 @@ def _check_session(effective,propose=False,automatic=False):
     incoming, outgoing = effective["audio"]["input"], effective["audio"]["output"]
     _require(incoming["turn_detection"] is None and incoming.get("transcription") is None)
     _require(incoming["format"] == _PCM and outgoing["format"] == _PCM and outgoing["voice"] == VOICE)
-    _require(re.fullmatch(re.escape(MODEL) + r"(?:-\d{4}-\d\d-\d\d)?", effective["model"]))
+    _require(re.fullmatch(re.escape(model) + r"(?:-\d{4}-\d\d-\d\d)?", effective["model"]))
 
 
-def _meter(raw, *, interrupted=False):
+def _meter(raw, *, interrupted=False, model=MODEL):
     """Micro-USD rounded up once. Count cached tokens at full price for safety."""
     def count(obj, key):
         n = obj[key]
@@ -143,11 +142,11 @@ def _meter(raw, *, interrupted=False):
         usage[stream + "_token_details"] = {"audio_tokens": a, "text_tokens": t}
     import halo_core
     try:
-        cost = halo_core.call("quote", kind="voice", usage=usage, interrupted=interrupted)
+        cost = halo_core.call("quote", kind="voice", model=model, usage=usage, interrupted=interrupted)
     except halo_core.CoreError:
         raise RealtimeError("语音费用回执无效。") from None
     _require(total == usage["input_tokens"] + usage["output_tokens"])
-    _require(usage["output_tokens"] <= MAX_OUTPUT_TOKENS and cost <= RESERVE_MICROS)
+    _require(usage["output_tokens"] <= MAX_OUTPUT_TOKENS and cost <= halo_core.model("voice",model)["reserve"])
     return usage, cost
 
 
@@ -179,6 +178,7 @@ class RealtimeTurn:
     Call close() from any thread on interruption, focus loss or hangup.
     """
     def __init__(self, cancel: threading.Event):
+        self.model = MODEL
         self.cancel = cancel
         self._closed = threading.Event()
         self._lock = threading.Lock()
@@ -244,13 +244,15 @@ class RealtimeTurn:
         return tls
 
     def _connect(self, key):
+        import halo_core
+        model = halo_core.model("voice",self.model)["id"]
         import websocket
         _require(not websocket.isEnabledForTrace())
         tls = self._secure_socket()
         ws = websocket.WebSocket(enable_multithread=True)
         self._check()
         _require(not websocket.isEnabledForTrace())
-        ws.connect(_URL, socket=tls, timeout=8, redirect_limit=0,
+        ws.connect(f"wss://{_HOST}/v1/realtime?model={model}", socket=tls, timeout=8, redirect_limit=0,
                    http_no_proxy=[_HOST], suppress_origin=True,
                    header={"Authorization": "Bearer " + key})
         # websocket-client may return a redirect response when redirect_limit=0.
@@ -336,7 +338,7 @@ class RealtimeTurn:
         send("session.update", session=_session(self.propose,self.automatic))
         # Do not transmit history or audio before verifying the server's
         # effective settings. In particular, never allow an automatic reply.
-        _check_session(expect("session.updated")["session"],self.propose,self.automatic)
+        _check_session(expect("session.updated")["session"],self.propose,self.automatic,self.model)
         for snippet in history:
             send("conversation.item.create", item={
                 "type": "message", "role": "assistant",
@@ -369,7 +371,7 @@ class RealtimeTurn:
                     self._cancel_response=None
                 _require(response["id"]==response_id)
                 if self._interrupted.is_set() and response["status"] in ("cancelled","completed"):
-                    usage,cost=_meter(response["usage"],interrupted=True)
+                    usage,cost=_meter(response["usage"],interrupted=True,model=self.model)
                     return dict(text="",usage=usage,cost_micros=cost,audio_ms=0,interrupted=True)
                 _require(response["status"] == "completed")
                 if call:
@@ -379,7 +381,7 @@ class RealtimeTurn:
                     item=outputs[0]
                     _require((item["id"],item["call_id"])==call and item["arguments"]==arguments
                              and item["status"]=="completed" and item["name"]!="weather")
-                    usage,cost=_meter(response["usage"],interrupted=True)
+                    usage,cost=_meter(response["usage"],interrupted=True,model=self.model)
                     _require(usage["output_token_details"]["text_tokens"]>0)
                     try:
                         args=gpt_tools.loads(arguments)
@@ -390,7 +392,7 @@ class RealtimeTurn:
                         return dict(text="",usage=usage,cost_micros=cost,audio_ms=0)
                     return dict(text=tool["args"]["reply"],tool=tool,usage=usage,cost_micros=cost,audio_ms=0)
                 _require(audio_done and transcript_done and size and transcript.strip())
-                usage, cost = _meter(response["usage"])
+                usage, cost = _meter(response["usage"],model=self.model)
                 return {"text": transcript.strip(), "usage": usage, "cost_micros": cost,
                         "audio_ms": (size + 47) // 48}
 

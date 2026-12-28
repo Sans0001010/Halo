@@ -49,3 +49,23 @@ def call(op, **fields):
     if "error" in obj:
         raise CoreError(obj["error"])
     return obj["result"]
+
+
+@lru_cache(maxsize=1)
+def models():
+    """Read supported model IDs and their reservation caps from the receipt engine."""
+    try:
+        return call("models")
+    except CoreError as exc:
+        if str(exc) != "未知操作":
+            raise
+        # An older installed DLL can only price the original two mini models.
+        return {"text":[dict(id="gpt-5.4-mini-2026-03-17",name="GPT-5.4 mini",reserve=30000)],
+                "voice":[dict(id="gpt-realtime-2.1-mini",name="Realtime 2.1 mini",reserve=50000)]}
+
+
+def model(kind, identifier):
+    for item in models().get(kind, ()):
+        if item["id"] == identifier:
+            return item
+    raise CoreError("当前型号不可用，请重新选择。")

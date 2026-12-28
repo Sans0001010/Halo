@@ -107,6 +107,17 @@ class OfflineTransport:
 
 
 class StreamTests(OfflineTransport, unittest.TestCase):
+    def test_selected_model_and_cache_rate_are_bound_to_request(self):
+        model='gpt-5.5-2026-04-23'
+        self.body['model']=model
+        self.prepare(_event('response.output_text.delta',delta='在呀')+_done(_receipt()|dict(model=model)))
+        self.assertEqual(self.invoke(),dict(text='在呀',cost_micros=402))
+        self.assertEqual(json.loads(self.conn.request.call_args.args[2])['model'],model)
+        self.prepare(_done())
+        with self.assertRaises(client.TextError):
+            self.invoke()
+        self.assert_one_attempt()
+
     def test_sse_utf8_refusal_fixed_destination_and_data_minimization(self):
         self.prepare(b': keepalive\r\nid: stream\r\nevent: response.created\r\n'
                      + _event('response.created', metadata=_PRIVATE)

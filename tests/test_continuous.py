@@ -12,6 +12,7 @@ import dialogue
 import gpt_text
 import gpt_tools
 from host import Host
+from pairing import Denied
 from playback import DemoAudio
 from voice import reply_parts
 
@@ -92,6 +93,52 @@ class CompactHost(TestCase):
 
     def enable(self):
         self.do("continuous",enabled=True,confirmed=True)
+
+    def choose(self,kind,model,reserve,confirmed=True):
+        return self.do("select_model",kind=kind,model=model,reserve=reserve,confirmed=confirmed)
+
+    def test_selected_models_persist_and_keep_compaction_on_mini(self):
+        from gpt_budget import Budget
+        self.enable()
+        before=self.budget.view()
+        model="gpt-5.5-2026-04-23"
+        self.choose("text",model,320000)
+        self.choose("voice","gpt-realtime-2.1",180000)
+        after=Budget(self.dir).view()
+        self.assertEqual(after["text_model"],model)
+        self.assertEqual(after["voice_model"],"gpt-realtime-2.1")
+        for k in ("spent","reserved","limit","continuous"):
+            self.assertEqual(after[k],before[k])
+        self.run.assert_not_called()
+        self.do("compact",**self.args)
+        self.wait()
+        self.assertEqual(self.run.call_args.args[1]["model"],gpt_text.MODEL)
+        self.do("ask",text="刚刚提到什么？")
+        self.assertEqual(self.wait()["model"],model)
+        self.assertEqual(self.run.call_args.args[1]["model"],model)
+        self.assertEqual(self.budget.view()["spent"],474)
+
+    def test_unsupported_or_unconfirmed_switch_never_changes_model(self):
+        for args in [("text","foreign",30000),("voice",gpt_text.MODEL,30000),
+                     ("text","gpt-5.5-2026-04-23",30000),("text","gpt-5.5-2026-04-23",320000,False)]:
+            with self.assertRaises((ValueError,Denied)):
+                self.choose(*args)
+        self.assertEqual(self.cloud.view()["text_model"],gpt_text.MODEL)
+        self.run.assert_not_called()
+
+    def test_higher_cost_chat_and_voice_eligibility_are_independent(self):
+        self.choose("text","gpt-5.5-2026-04-23",320000)
+        self.cloud.has_ws=True
+        self.budget.confirm(60000,confirmed=True)
+        self.assertFalse(self.cloud.view()["text_ready"])
+        self.assertTrue(self.cloud.view()["voice_ready"])
+        with self.assertRaises(ValueError):
+            self.do("ask",text="你好")
+        self.budget.confirm(349999,confirmed=True)
+        self.enable()
+        with self.assertRaises(ValueError):
+            self.do("compact",**self.args)
+        self.run.assert_not_called()
 
     def wait(self):
         limit=time.monotonic()+4

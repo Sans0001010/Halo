@@ -11,6 +11,7 @@ from audio_adapter import LivePCM
 from gpt_budget import Budget
 import gpt_realtime
 import gpt_text
+import halo_core
 from pairing import Denied, equals
 from playback import require
 from storage import protect
@@ -116,6 +117,15 @@ class GPTService:
 
     def view(self):
         state = self.budget.view()
+        state["models"] = halo_core.models()
+        state["text_model"] = state.get("text_model") or gpt_text.MODEL
+        state["voice_model"] = state.get("voice_model") or gpt_realtime.MODEL
+        try:
+            text_cap = halo_core.model("text",state["text_model"])["reserve"]
+            voice_cap = halo_core.model("voice",state["voice_model"])["reserve"]
+        except halo_core.CoreError as exc:
+            state.update(ready=False,reason=str(exc))
+            text_cap = voice_cap = 0
         available = state["remaining"] or 0
         if not state.get("provider"):
             available = min(state["balance"] or 0, available)
@@ -123,13 +133,13 @@ class GPTService:
             state.update(ready=False, reason="本机费用记录无法核实，请检查主机和余额。")
         elif state["ready"] and not state.get("provider") and state["expires_in"] < 45:
             state.update(ready=False, reason="本次余额确认即将到期，请重新核对。")
-        elif state["ready"] and available < gpt_text.RESERVE_MICROS:
-            state.update(ready=False, reason="已核实余额或本月预算不足一次预留。")
+        ready=state["ready"]
+        if ready and available < text_cap:
+            state.update(ready=False, reason="当前文字型号的单次预留超过可用额度，可切换型号。")
         state.update(dialogue="gpt-flow",busy=self.running is not None, assessing=bool(self.running and "decision" in self.running[0]), chat=self.chat.copy(), job=self.job.copy(),
-                     text_ready=state["ready"], voice_ready=state["ready"] and self.has_ws
-                     and available >= gpt_realtime.RESERVE_MICROS)
+                     text_ready=state["ready"], voice_ready=ready and self.has_ws and available >= voice_cap)
         if state["ready"] and not state["voice_ready"]:
-            state["reason"] = ("语音每轮需预留 $0.05，余额或预算不足。" if self.has_ws
+            state["reason"] = (f"语音每轮需预留 ${voice_cap/1e6:.2f}，余额或预算不足。" if self.has_ws
                                else "主机缺少 websocket-client，语音不可用。")
         return state
 
@@ -159,7 +169,6 @@ class GPTService:
             from life import chat_command, QUIET, STOP, _normalized
             from reminder_rules import assistant_command
             import re
-            import halo_core
             require(set(params)=={"text","last","day","waiting","follow","question","cloud"})
             q=params["text"]
             require(type(q) is str and 0<len(q)<=2048)
@@ -183,6 +192,10 @@ class GPTService:
             result["use_question"]=follow
             h.attention.last_input=h.life.clock()
             return result
+        if action == "select_model" and set(params)=={"kind","model","reserve","confirmed"} and params["confirmed"] is True:
+            require(not self.monitoring(),"请在通话结束后切换。")
+            self.budget.select_model(params["kind"], params["model"], params["reserve"])
+            return {}
         if action == "continuous" and set(params)=={"enabled","confirmed"} and params["confirmed"] is True:
             self.budget.continuous(params["enabled"])
             return {}
@@ -191,7 +204,8 @@ class GPTService:
             require(state.get("text_ready"),state.get("reason") or "当前暂时无法整理前文。")
             require(state.get("continuous") and set(params)=={"context","summary"}, "请先启用连续对话。")
             remaining=state["remaining"] if state.get("provider") else min(state["remaining"],state.get("balance") or 0)
-            require(remaining >= 2*gpt_text.RESERVE_MICROS, "本月剩余额度不足以整理前文并回答，未发起请求。")
+            require(remaining >= gpt_text.RESERVE_MICROS+halo_core.model("text",state["text_model"])["reserve"],
+                    "本月剩余额度不足以整理前文并回答，未发起请求。")
             return self._start(gpt_text.compact_payload(params["context"],params["summary"]), compact=True)
         if action == "weather":
             import weather
@@ -291,9 +305,17 @@ class GPTService:
         if voice:
             client.propose=self.host.attention.options["tools"]
             client.automatic=client.propose and self.host.attention.options["direct_actions"]
-        maximum = (gpt_realtime if voice else gpt_text).RESERVE_MICROS
+        # Only user-initiated chat and calls may use a selected upgrade.
+        # Automatic decisions and compaction keep their original $0.03 ceiling.
+        kind = "voice" if voice else "text"
+        model = gpt_text.MODEL if background or compact else state[kind+"_model"]
+        maximum = halo_core.model(kind,model)["reserve"]
+        if voice:
+            client.model = model
+        else:
+            payload["model"] = model
         ticket = self.budget.reserve(maximum, "voice" if voice else "text")
-        work = dict(_empty(), id=secrets.token_hex(16), busy=True)
+        work = dict(_empty(), id=secrets.token_hex(16), busy=True, model=model)
         if background:
             work["decision"]=background
         elif compact:

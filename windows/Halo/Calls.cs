@@ -52,7 +52,7 @@ public sealed partial class MainWindow{
         stack.Children.Add(bars);
         var status=Text(cloud?"与 GPT 语音通话":"本机语音通话",22,true);
         status.HorizontalAlignment=HorizontalAlignment.Center;stack.Children.Add(status);
-        var subtitle=Text(cloud?"语音发给 OpenAI Realtime，使用 API 额度。":"仅用本机模型识别、问答。");
+        var subtitle=Text(cloud?"OpenAI · "+ModelName("voice"):"仅用本机模型识别、问答。");
         subtitle.TextAlignment=TextAlignment.Center;stack.Children.Add(subtitle);
         var tip=Sub("通话时麦克风保持开启，直接说话即可打断。每句最多 8 秒，切走或满 5 分钟挂断。",13);
         tip.TextAlignment=TextAlignment.Center;

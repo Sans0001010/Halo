@@ -131,6 +131,7 @@ fn allowed(area: &str, action: &str) -> bool {
                     | "ask"
                     | "compact"
                     | "continuous"
+                    | "select_model"
                     | "cancel"
                     | "weather"
                     | "use_provider"
@@ -251,6 +252,7 @@ fn snapshot(d: &Value) -> Result<Value, &'static str> {
     Ok(json!({
         "epoch":d["epoch"], "result":d["result"], "locked":false,
         "cloud":g["enabled"], "continuous":g["continuous"], "ready":g["text_ready"],"reason":g["reason"],
+        "models":g["models"], "text_model":g["text_model"], "voice_model":g["voice_model"],
         "budget":{"spent":g["spent"],"limit":g["limit"],"remaining":g["remaining"],"reserved":g["reserved"],"provider":g["provider"],"has_key":g["has_key"],"uncertain":g["uncertain"]},
         "audio":d["audio"], "device_id":d["device_id"], "devices":d["devices"], "presets":d["presets"],
         "voice_ready":g["voice_ready"], "job":g["job"], "speech":d["speech"],

@@ -23,6 +23,7 @@ fn dispatch(v: &Value) -> Result<Value, &'static str> {
         Some("render") => client::render(v),
         Some("navigation") => Ok(client::navigation(v["demo"] == true)),
         Some("quote") => receipt::quote(v),
+        Some("models") => Ok(receipt::models()),
         Some("barge") => duplex::evaluate(v),
         Some("habits") => companion::habits(v),
         Some("rhythm") => companion::rhythm(v),

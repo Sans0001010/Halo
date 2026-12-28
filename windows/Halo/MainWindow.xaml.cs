@@ -239,7 +239,7 @@ public sealed partial class MainWindow : Window {
         }
         foreach(var t in Sessions.SelectMany(t=>t.Turns))
             if(t.ModelContext!=""&&!t.Shared.IsSubsetOf(sharing)){t.Mode="revoked";t.ModelContext="";t.Review=null;}
-        Engine.Text=Demo?"无声演示":Cloud?"GPT":"连接 GPT";
+        Engine.Text=Demo?"无声演示":Cloud?ModelName("text"):"连接 GPT";
         RefreshHub(first);
         StopAudio.Visibility=Playing?Show:Hide;
         if(first){Render();Enter(Welcome,12);Breathe();InputFocus();}
