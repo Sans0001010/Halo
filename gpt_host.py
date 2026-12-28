@@ -31,6 +31,47 @@ class GPTService:
         self.voice_until=0
         self.monitor_seen=0
         self.interrupted_local=None
+        self.read_turn=None
+
+    def prepare_read(self, work):
+        """Bind speech to this request and saved speaker, never to an arbitrary client string."""
+        h, sound = self.host, self.host.sound
+        self.read_turn = None
+        if sound.source == "chat" and sound.cancel:
+            sound.stop()
+        if not sound.read_replies or h.privacy or h.guest or h.demo or sound.cancel:
+            return
+        try:
+            route = self._output()
+        except (ValueError, OSError):
+            return
+        self.read_turn = (work, time.monotonic(), h.epoch, route)
+
+    def read_reply(self, uid):
+        from voice import reply_parts
+        h, sound = self.host, self.host.sound
+        turn, job = self.read_turn, self.chat
+        if not turn or turn[0] is not job or job["id"] != uid or job["busy"]:
+            return {}
+        self.read_turn = None
+        if (not sound.read_replies or h.demo or h.guest or h.privacy or not h.active()
+                or h.closing.is_set() or h.epoch != turn[2] or time.monotonic()-turn[1] > 120
+                or time.monotonic()-h.desktop_seen > 3.5 or self.monitoring() or h.listen_ticket
+                or h.transcribing or self.job["busy"] or sound.cancel or job["error"]
+                or job.get("local_only") or job.get("review") or job.get("decision")
+                or not getattr(sound.voice, "mandarin", None)):
+            return {}
+        # Speak the assistant's response only, excluding private local receipts and
+        # duplicate weather cards. Never read tool approval prompts or failed output.
+        text = job.get("spoken", "") if job.get("executed") else job["text"]
+        forecast = job.get("forecast")
+        if forecast and text.endswith(forecast):
+            text = text[:-len(forecast)].strip() or forecast
+        parts = tuple(reply_parts(text))
+        if parts and self._output() == turn[3]:
+            sound.play(0, "chat", reply=parts)
+            job["play_id"] = sound.run_id
+        return {}
 
     def monitoring(self):
         now=time.monotonic()
@@ -98,6 +139,7 @@ class GPTService:
             cancel.set()
             work.update(text="", error="已停止，待核实本轮费用。")
             threading.Thread(target=client.close, daemon=True).start()
+        self.read_turn = None
         if clear:
             self.chat, self.job = _empty(), _empty()
 
@@ -250,6 +292,7 @@ class GPTService:
             self.job = work
         else:
             self.chat = work
+            self.prepare_read(work)
         self.running = work, cancel, client
         args = (self.running, ticket, payload, voice, route, context, self.host.epoch)
         try:

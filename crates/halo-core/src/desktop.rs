@@ -136,7 +136,7 @@ fn allowed(area: &str, action: &str) -> bool {
                     | "save_key"
                     | "confirm"
             )
-            | ("speech", "arm" | "answer")
+            | ("speech", "arm" | "answer" | "read" | "replies")
             | ("audio", "volume" | "limit" | "select" | "default")
             | ("voice", "preview" | "preset")
             | ("profiles", "open" | "closed" | "desk" | "night")

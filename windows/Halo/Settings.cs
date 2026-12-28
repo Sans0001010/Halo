@@ -65,7 +65,7 @@ public sealed partial class MainWindow{
                 Toggle("context","判断电脑状态","仅使用空闲程度、全屏状态与前台类别。");
                 Toggle("checkins","日间问候");
                 Toggle("smart","由 GPT 决定时机与话题","将时段、空闲程度、应用类别、14 天互动统计、近期问候主题和允许共享的记忆交给 OpenAI。每天最多 12 次，每次预留 $0.03。");
-                Toggle("voice","允许使用已校准的音箱");Toggle("tools","允许 GPT 处理事项和使用共享记忆");
+                Toggle("voice","语音播报主动提醒");Toggle("tools","允许 GPT 处理事项和使用共享记忆");
                 if(!Demo&&state["options"].B("tools"))
                     Toggle("direct_actions","直接办理日常事项","按你的文字或语音创建待办、提醒，保存普通记忆。明确交代的监督目标和进展可供 GPT 跟进。敏感变更仍需核准。");
                 Add(Sub(state.S("attention_reason"),13));Link("\uE8F1","记忆");break;

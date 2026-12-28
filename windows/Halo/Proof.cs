@@ -224,7 +224,18 @@ public sealed partial class MainWindow{
             await Request("profiles","open");Assert(state["audio"].B("saved"),"save profile");
             await Request("playback","stop");
             await Task.Delay(250);await Request();
-            Assert(RouteKey()!="","virtual speaker ready");
+            Assert(RouteKey()!=""&&state.Rows("devices").First(d=>d.B("default")).S("kind")=="headphones","pinned speaker independent of system headphones");
+            await Request("speech","replies",new{enabled=true});SwitchTo(primary=new());
+            OpenPage("声音与手机");await Shot("fixed-speaker",modal!.Content as UIElement);
+            Assert(state["audio"].B("read_replies"),"spoken replies enabled");modal!.Hide();await Task.Delay(350);
+            await TypeTest("你好，给点绘画建议","gpt");
+            for(int i=0;i<24&&state["chat"].S("play_id")=="";i++){await Task.Delay(80);await Request();}
+            await Request();
+            Assert(state["chat"].S("play_id")!=""&&state["chat"].S("play_id")==state["audio"]?["playback"].S("id")&&
+                   state["audio"]?["playback"].S("state")=="completed","chat spoken through selected speaker");
+            await Request("speech","replies",new{enabled=false});
+            await TypeTest("这次只看文字","gpt");
+            Assert(state["chat"].S("play_id")=="","read off");
             SwitchTo(primary=new());var audible=CallDialog();await Task.Delay(540);
             timer.Interval=TimeSpan.FromMilliseconds(150);timer.Start();Press(ButtonNamed(modal!,"开始通话")!);
             for(int i=0;i<65&&current.Turns.Count==0;i++)await Task.Delay(90);

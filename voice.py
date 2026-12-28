@@ -1,11 +1,13 @@
-"""Generate two fixed, local prompts in memory. SAPI never opens an output device."""
+"""Local, in-memory prompts and reply speech. SAPI never opens an output device."""
 import base64
 import io
 import json
 import subprocess
+import re
+from unicodedata import normalize
 import wave
 
-ZH_PREVIEW = "早上好。这是卧室试听。请听听这句话，从卧室那边，能听清我的声音吗？现在的音量合适吗？"
+ZH_PREVIEW = "你好，我是 Halo，这台音箱的声音听得清吗？"
 ZH_MORNING = "早上好。今天最重要的两件事是交项目，和练十五分钟口语。想先从哪一件开始？"
 EN_PREVIEW = "Good morning. This is your bedroom sound check. Can you hear my voice clearly from where you are standing?"
 EN_MORNING = "Good morning. Today, submit the project and practice English for fifteen minutes. Which one would you like to do first?"
@@ -36,6 +38,50 @@ try {
   [Console]::Write(($record | ConvertTo-Json -Compress))
 } finally { $s.Dispose() }
 '''
+
+
+def reply_parts(text):
+    """Plain speech only. Drop code, destinations and markup before chunking for Melo."""
+    from gpt_tools import has_credentials
+    if not isinstance(text, str) or not text or len(text) > 16000:
+        return []
+    text = normalize("NFKC", text)
+    if has_credentials(text) or re.search(
+            r"验证码|密码|助记词|口令|私钥|密钥|身份证|银行卡|病历|信用卡|"
+            r"\b(?:password|passcode|OTP|API key)\b|(?:\d[ -]*){7}", text, re.I):
+        return []
+    lines = []
+    fence = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith(("\x60\x60\x60", "~~~")):
+            if not fence or line[:3] == fence:
+                fence = None if fence else line[:3]
+            continue
+        if fence or not line or line.count("|") >= 2:
+            continue
+        line = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", line)
+        line = re.sub(r"\x60[^\x60]*\x60|https?://\S+|\S+@\S+|[a-zA-Z]:\\\S+", " ", line)
+        line = re.sub(r"^[-*#>\s]+|[*_~]", "", line)
+        line = re.sub(r"(\d{1,2}):(\d{2})(?!\d)", r"\1点\2分", line)
+        line = re.sub(r"(-?)(\d+(?:\.\d+)?)\s*°[Cc]?", lambda m: ("零下" if m[1] else "")+m[2]+"度", line)
+        line = re.sub(r"(\d+(?:\.\d+)?)%", r"百分之\1", line)
+        line = re.sub(r"(?<=\d)\.(?=\d)", "点", line)
+        line = re.sub(r"\bGPT\b", "基皮提", line, flags=re.I)
+        if re.search(r"[\u3400-\u9fff0-9]|halo|\bai\b", line, re.I):
+            lines.append(line if line.endswith(tuple("。.!?,")) else line+"。")
+    clean = "".join(lines)
+    chunks = []
+    while clean:
+        end = min(len(clean), 54)
+        if len(clean) > end:
+            cuts = [i+1 for i, c in enumerate(clean[:end]) if c in "。!?.,;、"]
+            if cuts and cuts[-1] >= 14:
+                end = cuts[-1]
+        chunk, clean = clean[:end], clean[end:]
+        if re.search(r"[\u3400-\u9fff0-9]|halo|\bai\b", chunk, re.I):
+            chunks.append(chunk)
+    return chunks
 
 
 def make_wav(data):

@@ -1,6 +1,6 @@
 """Local, render-only output. A speaker must be selected by endpoint ID.
 
-Only the requested Windows default speaker is eligible. We never migrate
+Only the explicitly selected physical speaker is eligible. We never migrate
 streams or write system settings. An analogue splitter or a headset disguised
 by its driver can be indistinguishable from a speaker, so setup also requires
 the owner to verify the physical route.
@@ -14,6 +14,7 @@ import time
 import wave
 from array import array
 from collections.abc import Callable
+from contextlib import ExitStack
 from threading import Event, Lock
 
 if sys.platform == "win32":
@@ -90,11 +91,15 @@ def _scaled(samples, percent):
     return array("h", (int(x * percent / 100) for x in samples)).tobytes()
 
 
-def _check_output(enum, device, volume, key, reference, session=None):
+def _check_output(enum, device, volume, key, reference, system_key, system_volume, session=None):
     if not api.active(device):
         raise api.AudioError("device_unavailable")
-    if api.default_id(enum) != key:
+    if api.endpoint_id(device) != key or api.default_id(enum) != system_key:
         raise api.AudioError("device_changed")
+    if system_volume is not None:
+        system_level, system_muted = api.read_level(system_volume)
+        if system_muted or not system_level:
+            raise api.AudioError("muted")
     if _kind(*api.metadata(device)) != "speaker":
         raise api.AudioError("unsafe_device")
     level, muted = api.read_level(volume)
@@ -108,14 +113,15 @@ def _check_output(enum, device, volume, key, reference, session=None):
             raise api.AudioError("muted")
 
 
-def _render(enum, device, volume, key, reference, output, rate, samples, gain, stop, started):
+def _render(enum, device, volume, key, reference, output, rate, samples, gain, stop, started,
+            *, system_key=None, system_volume=None):
     # Keep at most ~30 ms of audio queued, even when the driver grants more.
     target = min(output.capacity, rate * 30 // 1000)
     position = 0
     live = isinstance(samples, LivePCM)
     deadline = time.monotonic() + (56 if live else len(samples) / rate + 2)
     while not stop.is_set():
-        _check_output(enum, device, volume, key, reference, output.session)
+        _check_output(enum, device, volume, key, reference, system_key, system_volume, output.session)
         if time.monotonic() > deadline:
             return "timeout"
         buffered = output.padding()
@@ -169,13 +175,23 @@ class WindowsAudio:
                 # No fallback to a different device when the default changes.
                 if api.endpoint_id(device) != device_id:
                     return "device_changed"
-                with api.endpoint_volume(device) as volume:
-                    _check_output(enum, device, volume, device_id, reference)
+                with api.endpoint_volume(device) as volume, ExitStack() as stack:
+                    # Honor the Windows mute control, even when it affects a different
+                    # endpoint. Open only its read-only volume interface, never a stream.
+                    system_key = api.default_id(enum)
+                    system_volume = None
+                    if system_key != device_id:
+                        default = stack.enter_context(api.default_device(enum))
+                        if api.endpoint_id(default) != system_key:
+                            return "device_changed"
+                        system_volume = stack.enter_context(api.endpoint_volume(default))
+                    _check_output(enum, device, volume, device_id, reference, system_key, system_volume)
                     if stop.is_set():
                         return "stopped"
                     with api.stream(device, rate) as output:
-                        return _render(enum, device, volume, device_id, reference, output,
-                                       rate, samples, gain, stop, started)
+                        return _render(enum, device, volume, device_id, reference, output, rate,
+                                       samples, gain, stop, started, system_key=system_key,
+                                       system_volume=system_volume)
         except api.AudioError as exc:
             return str(exc)
         except (OSError, ValueError):

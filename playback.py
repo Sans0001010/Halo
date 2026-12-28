@@ -12,7 +12,7 @@ PROFILES = ("open", "closed", "desk", "night")
 ERRORS = {
     "unsafe_device": "疑似耳机、虚拟或未知输出，已禁止播放。",
     "device_unavailable": "音箱已离线，未切换到其他设备。",
-    "device_changed": "默认输出已切换，已停止。请在电脑核实音箱。",
+    "device_changed": "系统输出状态变化，已停止。请核实音箱。",
     "muted": "系统或应用已静音或音量为零。不会自动解除。",
     "volume_changed": "系统音量变化较大。请在电脑重新确认设备，从低音量复测。",
     "voice_changed": "声线已更换。请在电脑重新确认音箱并校准。",
@@ -79,9 +79,10 @@ class Sound:
             return "device_unavailable"
         if dev["kind"] != "speaker":
             return "unsafe_device"
-        if not dev["default"]:
+        system = next((d for d in devices if d["default"]), None)
+        if system is None:
             return "device_changed"
-        if dev["muted"] or not dev["volume"]:
+        if system["muted"] or not system["volume"] or dev["muted"] or not dev["volume"]:
             return "muted"
         if abs(dev["volume"] - p["reference"]) >= 10:
             return "volume_changed"
@@ -107,22 +108,40 @@ class Sound:
                     ready=not reason, reason=reason, voice=self.voice.name, phrase=self.voice.phrase,
                     calibrated_at=p["calibrated_at"], reference=p["reference"],
                     default_profile=self.prefs["default"], saved=bool(saved and saved == p),
+                    read_replies=self.read_replies,
                     playback=dict(state=self.state, message=self.message, id=self.run_id, morning=self.broadcasting,
                                   remaining=max(0, math.ceil(self.due - time.monotonic()))))
+
+    @property
+    def read_replies(self):
+        return not self.demo and self.prefs.get("read_replies") is True
+
+    def set_replies(self, enabled):
+        require(not self.demo and type(enabled) is bool)
+        if not enabled and self.source == "chat":
+            self.stop()
+        prefs = dict(self.prefs, read_replies=enabled)
+        self.store.save(prefs)
+        self.prefs = prefs
 
     def select(self, device_id, alias, profile):
         require(profile in PROFILES and type(alias) is str and 0 < len(alias.strip()) <= 32
                 and alias.isprintable() and type(device_id) is str)
         devices = self.adapter.devices()
         dev = next((d for d in devices if d["id"] == device_id), None)
-        require(dev is not None and dev["default"] and dev["kind"] == "speaker",
-                "请核对当前默认外放音箱。耳机与未知设备不可选。")
+        require(dev is not None and dev["kind"] == "speaker",
+                "请选择已连接的实体外放音箱。耳机与未知设备不可选。")
         require(not dev["muted"] and dev["volume"], ERRORS["muted"])
         self.stop()
         p = self.profiles.get(profile)
         if not p or p["device_id"] != device_id or self.fault(p, devices):
             p = dict(self.blank(), device_id=device_id, reference=dev["volume"])
-        self.profile, self.current = profile, dict(p, alias=alias.strip())
+        selected = dict(p, alias=alias.strip())
+        if selected == self.profiles.get(profile) and self.prefs["last"] != profile:
+            prefs = dict(self.prefs, last=profile)
+            self.store.save(prefs)
+            self.prefs = prefs
+        self.profile, self.current = profile, selected
         self.state, self.message, self.tested = "idle", "已选择音箱，等待试听。", None
         self.run_id = None
 
@@ -247,16 +266,30 @@ class Sound:
                 if left <= 0:
                     heard_level = next(d["volume"] for d in devices if d["id"] == p["device_id"])
                     clip = self.voice.clips.get("morning" if claim else "preview", b"")
-                    if reply and not self.demo:
-                        clip = reply if isinstance(reply, LivePCM) else self.voice.reply(reply)
-                        if ready and not cancel.is_set() and not ready():
-                            cancel.set()
-                        if cancel.is_set() or self.fault(p, self.adapter.devices()):
-                            result = "device_changed"
+                    # Keep a single route and cancellation token across short TTS segments.
+                    # A failure is terminal. Never queue the remainder for a new device.
+                    parts = reply if isinstance(reply, tuple) else (reply,)
+                    system = next(d["id"] for d in devices if d["default"])
+                    for part in parts:
+                        if cancel.is_set():
                             break
-                    result = self.adapter.play(p["device_id"], clip, ref, gain, cancel, ack)
-                    if result == "completed" and not started:
-                        result = "audio_error"
+                        if part and not self.demo:
+                            clip = part if isinstance(part, LivePCM) else self.voice.reply(part)
+                            if ready and not cancel.is_set() and not ready():
+                                cancel.set()
+                            current = self.adapter.devices()
+                            fault = self.fault(p, current)
+                            if fault or not any(d["default"] and d["id"] == system for d in current):
+                                result = fault or "device_changed"
+                                break
+                        if cancel.is_set():
+                            break
+                        started = False
+                        result = self.adapter.play(p["device_id"], clip, ref, gain, cancel, ack)
+                        if result == "completed" and not started:
+                            result = "audio_error"
+                        if result != "completed":
+                            break
                     break
                 cancel.wait(min(left, .25))
         except Exception:

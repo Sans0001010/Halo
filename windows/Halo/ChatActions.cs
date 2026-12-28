@@ -129,6 +129,12 @@ public sealed partial class MainWindow{
         else if(t.Mode=="gpt")t.ModelContext=response;
         else if(t.Mode=="weather")t.ModelContext="天气查询，日期偏移 "+current.Day+" 天。";
         Finish(response!=""?response:job.S("error"),response=="");
+        if(!local&&!Demo&&Active&&!voiceOn&&response!=""&&t.Review==null&&
+            state["audio"].B("read_replies")&&RouteKey()!="")_=ReadReply(t.Request);
+    }
+    async Task ReadReply(string request){
+        try{await Request("speech","read",new{id=request});}
+        catch(Exception ex){if(Active)Toast(ex.Message);}
     }
     void Finish(string text,bool error=false){
         if(pending is not {} t)return;

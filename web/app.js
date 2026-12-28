@@ -372,10 +372,10 @@ function selectedDevice() {
 }
 function deviceInfo() {
   const d = selectedDevice()
-  const valid = d?.kind === 'speaker' && d.default
+  const valid = d?.kind === 'speaker' && !d.muted && d.volume > 0
   $('#choose').disabled = !valid || choosing || busy() || !$('#alias').value.trim()
   if (!d) {
-    setText('#deviceInfo', '未找到可确认的音箱。请检查连接、Windows 默认输出与设备类型。仍可演示文字晨报。')
+    setText('#deviceInfo', '未找到可确认的音箱。请检查连接与设备类型。仍可演示文字晨报。')
     return
   }
   const loud = d.volume >= 80 ? '音量较高，请核实接的是外放音箱，并在电脑前低音量试听。' : '请先核实是外放音箱，保持实体旋钮在平时的位置。'
@@ -400,18 +400,18 @@ function showDevice(data) {
     let first = ''
     for (const d of data.devices) {
       const kind = {headphones: '耳机', speaker: '扬声器', unknown: '类型未知'}[d.kind] || '类型未知'
-      const available = d.kind === 'speaker' && d.default
+      const available = d.kind === 'speaker'
       if (!first && available) first = d.id
       const suffix = (d.default ? '默认 · ' : '') + kind
       const option = new Option(d.name + '（' + suffix + '）', d.id)
       option.disabled = !available
       select.add(option)
     }
-    if (!first) select.add(new Option('没有可用的默认音箱', ''), 0)
-    select.value = data.devices.some(d => d.id === previous && d.default && d.kind === 'speaker') ? previous : first
+    if (!first) select.add(new Option('没有可用的外放音箱', ''), 0)
+    select.value = data.devices.some(d => d.id === previous && d.kind === 'speaker') ? previous : first
     deviceList = entries
   }
-  if (!deviceDirty && data.device_id && data.devices.some(d => d.default && d.kind === 'speaker' && d.id === data.device_id)) {
+  if (!deviceDirty && data.device_id && data.devices.some(d => d.kind === 'speaker' && d.id === data.device_id)) {
     select.value = data.device_id
   }
   if (!aliasDirty && document.activeElement !== $('#alias')) $('#alias').value = data.audio.alias || '电脑房音箱'
@@ -484,7 +484,7 @@ function navigate() {
 }
 async function selectSpeaker(profile) {
   const device = selectedDevice()
-  if (choosing || busy() || !device || !device.default || device.kind !== 'speaker') return
+  if (choosing || busy() || !device || device.muted || !device.volume || device.kind !== 'speaker') return
   choosing = true
   showPlayer(current.audio)
   deviceInfo()

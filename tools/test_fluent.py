@@ -19,8 +19,18 @@ class ProofSpeaker(DemoAudio):
     """A virtual renderer. Never constructs a real output endpoint."""
     def __init__(self):
         self.outcomes=[]
+        self.chat_audio=[]
+
+    def devices(self):
+        return [dict(id="sim-headset",name="测试耳机",default=True,kind="headphones",volume=60,muted=False),
+                dict(super().devices()[0],default=False)]
 
     def play(self, device_id, wav, reference, gain, stop, started):
+        if isinstance(wav,bytes) and wav.startswith(b"reply:"):
+            assert device_id=="sim-speaker" and gain()==4
+            self.chat_audio.append(wav)
+            started()
+            return "completed"
         if not isinstance(wav, LivePCM):
             return super().play(device_id,wav,reference,gain,stop,started)
         assert device_id=="sim-speaker" and gain()==4
@@ -68,7 +78,8 @@ d.main()
         server=Server(port=0)
         speaker=ProofSpeaker()
         host=Host(temp/"profile",server.origin,active=lambda:True,adapter=speaker,
-            voice=SimpleNamespace(name="无声",phrase="合成测试",clips={"preview":b"x"}))
+            voice=SimpleNamespace(name="无声",phrase="合成测试",clips={"preview":b"x"},
+                                  mandarin=True,reply=lambda text:b"reply:"+text.encode()))
         # Deterministic daytime for same-day coaching proposals even in a late-night run.
         base_clock=datetime.now().replace(hour=10,minute=0,second=0,microsecond=0).timestamp()
         began=time.monotonic()
@@ -197,6 +208,7 @@ fn simulated(v:&Value)->Result<Vec<u8>,&'static str>{
             print(proc.returncode,text[-1150:])
             assert proc.returncode==0 and text.rstrip().endswith("OK  finished")
         assert voice_calls==[16000,16000,11520,16000,11520,16000,11520,16000],voice_calls
+        assert speaker.chat_audio and all(b"**" not in b for b in speaker.chat_audio)
         assert speaker.outcomes==["stopped","completed"],speaker.outcomes
         assert host.sound.profiles.get("open") and not demo.sound.profiles
 if __name__=="__main__":run()

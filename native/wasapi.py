@@ -128,13 +128,17 @@ def default_device(enum, role=MULTIMEDIA):
     return _child(enum, 4, (I, I), RENDER, role)
 
 
+@contextmanager
 def pinned_device(enum, key):
-    # Use the default for validation only. Open the specific endpoint by ID.
-    # Reject caller-supplied IDs outside the current render route, including
-    # capture endpoints, before any GetDevice or Activate call.
-    if default_id(enum) != key:
-        raise AudioError("device_changed")
-    return _child(enum, 5, (c.c_wchar_p,), key)
+    # Resolve only an active render endpoint. Never open an arbitrary caller-supplied
+    # IMMDevice, a capture device, or a fallback when the selected ID disappears.
+    with _child(enum, 3, (I, U), RENDER, ACTIVE) as collection:
+        for index in range(_number(collection, 3)):
+            with _child(collection, 4, (U,), index) as device:
+                if endpoint_id(device) == key:
+                    yield device
+                    return
+    raise AudioError("device_unavailable")
 
 
 def endpoint_id(device):

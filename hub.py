@@ -76,6 +76,10 @@ class Workspace:
         now = time.monotonic()
         if self.listen_ticket and self.listen_ticket[2] < now:
             self.listen_ticket = None
+        if now - self.desktop_seen > 3.5:
+            self.cloud.read_turn = None
+            if self.sound.source == "chat" and self.sound.cancel:
+                self.sound.stop()
         # Stop streamed audio if the desktop disconnects without sending hangup.
         job = self.cloud.job
         if now - self.desktop_seen > 3.5 and (job["busy"] or
@@ -175,6 +179,16 @@ class Workspace:
             return self.platform.act(action, params, actual)
         if name == 'speech':
             self.authorized(role, action)
+            if action in ("read", "replies"):
+                if actual != "desktop" or self.demo or self.guest or self.privacy:
+                    raise Denied("仅限个人版桌面。")
+                if action == "replies":
+                    require(set(params) == {"enabled"})
+                    self.sound.set_replies(params["enabled"])
+                    self.cloud.read_turn = None
+                    return {}
+                require(set(params) == {"id"} and type(params["id"]) is str)
+                return self.cloud.read_reply(params["id"])
             if action == 'arm' and params and actual == 'desktop':
                 return self.cloud.arm(params, token)
             if action == 'arm' and not params:
