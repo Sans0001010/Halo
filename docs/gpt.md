@@ -4,18 +4,14 @@
 
 ## 选择型号
 
-点输入框下方的型号，或打开「设置 → GPT 与语音」。文字聊天和实时通话可以单独切换，下一次请求生效。鼠标停在选项上可查看 API 型号。切换时只在本机保存偏好，不调用付费接口。调高单次预留时会先显示金额，月上限保持不变。可用权限以 OpenAI 项目为准，失败不会自动改用其他型号。
+点输入框下方的型号，或打开「设置 → GPT 与语音」。文字聊天和实时通话可分别切换，下一次请求生效。同一系列的日期版本在下拉框内合并，鼠标停在选择框上可查看当前 API 型号。切换只保存本机偏好，不触发生成。调高单次预留时先显示金额，月上限不变。
 
-| 用途 | 型号 | 单次预留（美元） |
-|---|---|---:|
-| 文字（默认）、主动问候、压缩 | [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) | 0.03 |
-| 文字 | [GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4) | 0.16 |
-| 文字 | [GPT-5.5](https://developers.openai.com/api/docs/models/gpt-5.5) | 0.32 |
-| 文字 | [GPT-5.4 nano](https://developers.openai.com/api/docs/models/gpt-5.4-nano) | 0.03 |
-| 通话（默认） | [Realtime 2.1 mini](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini) | 0.05 |
-| 通话 | [Realtime 2.1](https://developers.openai.com/api/docs/models/gpt-realtime-2.1) | 0.18 |
+「模型目录」可按名称、完整 ID 或日期搜索，点型号即可选择具体版本。首次打开使用内置目录。点刷新时，Halo 通过 [OpenAI 模型列表](https://developers.openai.com/api/reference/resources/models/methods/list) 查询当前项目，只发送认证请求，不附带对话。项目型号 ID 和更新时间随本机账本加密保存，换密钥后清除。失败保留上次目录。模型出现在列表中不保证项目能成功生成。切换不会在失败后自动换用其他型号。
 
-文字选择影响前台聊天及天气解读。主动问候与前文压缩固定使用 GPT-5.4 mini。实时通话有独立的音频模型，普通文字回复仍由本机朗读。上表是 Halo 预留的金额，收到有效回执后按用量结算。通话中的缓存按未缓存价格保守估算。
+- 个人版提供适配 Responses 的文字型号和适配 Realtime 的通话型号。图像、转写、向量、其他专用接口及未核验费率的新型号在目录中列出，不能直接替代聊天或通话。选择名称含「医疗」的模型不会授权读取健康资料。
+- 新配置默认 GPT-5.4 mini 和 Realtime 2.1 mini。文字选择影响前台聊天、工具提议与天气解读。后台判断和前文压缩仍用 GPT-5.4 mini，各预留 0.03 美元。普通文字回复由本机朗读。
+- [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) 使用低推理强度和标准服务层，最多生成 4,096 个 token，包含推理。每次预留 0.18 美元，回执结算后释放余量。临时预留不代表实际费用。
+- [标准短上下文费率](https://developers.openai.com/api/docs/pricing) 由 Rust 按请求时的具体型号校验。普通输入、缓存读取和[不同保留时长的缓存写入](https://developers.openai.com/api/docs/guides/prompt-caching) 分别计算，不重复计价。通话缓存按未缓存费率保守估算。模型列表接口不提供价格，费率变动需更新 Rust 表。以平台账单为准。
 
 ## 连续对话
 

@@ -5,7 +5,7 @@ const INVALID: &str = "无效的费用回执";
 
 // The selector, reservation and receipt share a model ID and one pricing table.
 // Text rates are input / cached / output. Voice rates are audio in/out, text in/out.
-const TEXT: [(&str, &str, u64, [u64; 3]); 4] = [
+const TEXT: &[(&str, &str, u64, [u64; 3])] = &[
     (
         "gpt-5.4-mini-2026-03-17",
         "GPT-5.4 mini",
@@ -20,8 +20,61 @@ const TEXT: [(&str, &str, u64, [u64; 3]); 4] = [
         30_000,
         [200, 20, 1250],
     ),
+    ("gpt-6.2-sol", "GPT-6.2 Sol", 180000, [2000, 100, 10000]),
+    ("gpt-6.1-terra", "GPT-6.1 Terra", 90000, [1000, 50, 5000]),
+    ("gpt-6-luna", "GPT-6 Luna", 30000, [100, 10, 500]),
+    ("gpt-6.3-astra", "GPT-6.3 Astra", 720000, [8000, 400, 40000]),
+    ("gpt-6.2-astra", "GPT-6.2 Astra", 720000, [8000, 400, 40000]),
+    ("gpt-6.1-sol", "GPT-6.1 Sol", 180000, [2000, 100, 10000]),
+    ("gpt-6-sol", "GPT-6 Sol", 180000, [2000, 200, 10000]),
+    ("gpt-6-astra", "GPT-6 Astra", 900000, [10000, 1000, 50000]),
+    ("gpt-5.6-sol", "GPT-5.6 Sol", 480000, [5000, 500, 30000]),
+    ("gpt-5.6-terra", "GPT-5.6 Terra", 190000, [2000, 200, 12000]),
+    ("gpt-5.6-luna", "GPT-5.6 Luna", 30000, [200, 20, 1200]),
+    (
+        "gpt-5.5-pro-2026-04-23",
+        "GPT-5.5 Pro",
+        2500000,
+        [30000, 30000, 180000],
+    ),
+    (
+        "gpt-5.4-pro-2026-03-05",
+        "GPT-5.4 Pro",
+        2500000,
+        [30000, 30000, 180000],
+    ),
+    ("gpt-5.3-codex", "GPT-5.3 Codex", 160000, [1750, 175, 14000]),
+    ("gpt-5.2-2025-12-11", "GPT-5.2", 120000, [1750, 175, 14000]),
+    (
+        "gpt-5.2-pro-2025-12-11",
+        "GPT-5.2 Pro",
+        1900000,
+        [21000, 21000, 168000],
+    ),
+    ("gpt-5.1-2025-11-13", "GPT-5.1", 90000, [1250, 125, 10000]),
+    ("gpt-4.1-2025-04-14", "GPT-4.1", 130000, [2000, 500, 8000]),
+    (
+        "gpt-4.1-mini-2025-04-14",
+        "GPT-4.1 mini",
+        30000,
+        [400, 100, 1600],
+    ),
+    ("gpt-4o-2024-11-20", "GPT-4o", 160000, [2500, 1250, 10000]),
+    (
+        "gpt-4o-2024-08-06",
+        "GPT-4o · 2024-08",
+        160000,
+        [2500, 1250, 10000],
+    ),
+    (
+        "gpt-4o-mini-2024-07-18",
+        "GPT-4o mini",
+        30000,
+        [150, 75, 600],
+    ),
+    ("chat-latest", "Chat Latest", 320000, [5000, 500, 30000]),
 ];
-const VOICE: [(&str, &str, u64, [u64; 4]); 2] = [
+const VOICE: &[(&str, &str, u64, [u64; 4])] = &[
     (
         "gpt-realtime-2.1-mini",
         "Realtime 2.1 mini",
@@ -34,29 +87,99 @@ const VOICE: [(&str, &str, u64, [u64; 4]); 2] = [
         180_000,
         [320, 640, 40, 240],
     ),
+    ("gpt-realtime-2", "Realtime 2", 180000, [320, 640, 40, 240]),
+    (
+        "gpt-realtime-1.5",
+        "Realtime 1.5",
+        180000,
+        [320, 640, 40, 160],
+    ),
+    (
+        "gpt-realtime-2025-08-28",
+        "Realtime",
+        180000,
+        [320, 640, 40, 160],
+    ),
+    (
+        "gpt-realtime-mini-2025-12-15",
+        "Realtime mini",
+        50000,
+        [100, 200, 6, 24],
+    ),
 ];
 
+fn base(id: &str) -> &str {
+    if id.len() > 11 && id.is_ascii() && id.as_bytes()[id.len() - 11..].starts_with(b"-20") {
+        &id[..id.len() - 11]
+    } else {
+        id
+    }
+}
+
+fn healthcare(id: &str) -> bool {
+    matches!(
+        id,
+        "gpt-6.3-astra"
+            | "gpt-6.2-astra"
+            | "gpt-6.2-sol"
+            | "gpt-6.1-terra"
+            | "gpt-6.1-sol"
+            | "gpt-6-astra"
+            | "gpt-6-luna"
+    )
+}
+
+fn output_limit(id: &str) -> u64 {
+    if id.starts_with("gpt-6")
+        || id.starts_with("gpt-5.6")
+        || id.contains("-pro-")
+        || id == "gpt-5.3-codex"
+    {
+        4096
+    } else {
+        1200
+    }
+}
+
+fn catalog<const N: usize>(choices: &[(&str, &str, u64, [u64; N])]) -> Vec<Value> {
+    let mut list = vec![];
+    for &(id, name, reserve, prices) in choices {
+        let alias = base(id);
+        let mut item = json!({"id":id,"name":name,"reserve":reserve,"family":alias,
+            "output":output_limit(id),"input_rate":prices[0],"output_rate":prices[if N==3 {2} else {1}]});
+        list.push(item.clone());
+        if alias != id && !list.iter().any(|m| m["id"] == alias) {
+            item["id"] = json!(alias);
+            list.push(item);
+        } else if healthcare(id) {
+            item["id"] = json!(format!("{id}-healthcare"));
+            item["family"] = item["id"].clone();
+            item["name"] = json!(format!("{name} · 医疗"));
+            list.push(item);
+        }
+    }
+    list
+}
 pub fn models() -> Value {
-    let item =
-        |id: &str, name: &str, reserve: u64| json!({"id":id, "name":name, "reserve":reserve});
-    json!({
-        "text": TEXT.iter().map(|m| item(m.0,m.1,m.2)).collect::<Vec<_>>(),
-        "voice": VOICE.iter().map(|m| item(m.0,m.1,m.2)).collect::<Vec<_>>()
-    })
+    json!({"text":catalog(TEXT),"voice":catalog(VOICE)})
 }
 
 fn rates<const N: usize>(
-    choices: &[(&str, &str, u64, [u64; N])],
+    choices: &[(&'static str, &str, u64, [u64; N])],
     v: &Value,
-) -> Result<(u64, [u64; N]), &'static str> {
+) -> Result<(&'static str, u64, [u64; N]), &'static str> {
     let id = match v.get("model") {
-        None => choices[0].0, // Previous host versions only use the original mini.
+        None => choices[0].0,
         Some(model) => model.as_str().ok_or(INVALID)?,
+    };
+    let id = match id.strip_suffix("-healthcare") {
+        Some(root) if healthcare(root) => root,
+        _ => id,
     };
     choices
         .iter()
-        .find(|m| m.0 == id)
-        .map(|m| (m.2, m.3))
+        .find(|m| m.0 == id || base(m.0) == id)
+        .map(|m| (m.0, m.2, m.3))
         .ok_or(INVALID)
 }
 
@@ -73,18 +196,42 @@ pub fn quote(v: &Value) -> Result<Value, &'static str> {
     }
     let (amount, limit) = match v["kind"].as_str() {
         Some("text") => {
-            let (limit, [price, cache, reply]) = rates(&TEXT, v)?;
-            let cached = count(&u["input_tokens_details"]["cached_tokens"])?;
-            if cached > input || !(1..=1200).contains(&output) {
+            let (id, limit, [price, cache, reply]) = rates(TEXT, v)?;
+            let details = &u["input_tokens_details"];
+            let cached = count(&details["cached_tokens"])?;
+            let writes = details
+                .get("cache_write_tokens")
+                .map(count)
+                .transpose()?
+                .unwrap_or(0);
+            let (short, long) = if let Some(ttl) = details
+                .get("cache_write_tokens_details")
+                .filter(|d| !d.is_null())
+            {
+                (
+                    count(&ttl["ttl_30m_tokens"])?,
+                    count(&ttl["ttl_12h_tokens"])?,
+                )
+            } else {
+                (writes, 0)
+            }; // Halo never requests extended retention.
+            if cached + writes > input
+                || short + long != writes
+                || input > 272000
+                || (writes > 0 && !id.starts_with("gpt-6") && !id.starts_with("gpt-5.6"))
+                || !(1..=output_limit(id)).contains(&output)
+            {
                 return Err(INVALID);
             }
+            // Input categories are disjoint. Keep quarter units until the final rounding.
+            let ordinary = (input - cached - writes) * price + cached * cache + output * reply;
             (
-                ((input - cached) * price + cached * cache + output * reply).div_ceil(1000),
+                (ordinary * 4 + price * (short * 5 + long * 10)).div_ceil(4000),
                 limit,
             )
         }
         Some("voice") => {
-            let (limit, [audio_in, audio_out, text_in, text_out]) = rates(&VOICE, v)?;
+            let (_, limit, [audio_in, audio_out, text_in, text_out]) = rates(VOICE, v)?;
             let cancelled = v["interrupted"] == true;
             if total > 128000 || output > 512 {
                 return Err(INVALID);
@@ -140,6 +287,19 @@ mod tests {
         for (m, amount) in VOICE.iter().zip([3300, 12400]) {
             v["model"] = json!(m.0);
             assert_eq!(quote(&v), Ok(json!(amount)));
+        }
+    }
+    #[test]
+    fn sol_cache_writes_are_never_counted_twice() {
+        let mut v = json!({"kind":"text","model":"gpt-6.2-sol","usage":{"input_tokens":12000,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,
+            "cache_write_tokens_details":{"ttl_30m_tokens":3000,"ttl_12h_tokens":4000}},"output_tokens":1000,"total_tokens":13000}});
+        assert_eq!(quote(&v), Ok(json!(39900)));
+        v["usage"]["input_tokens_details"]["cache_write_tokens"] = json!(8000);
+        assert!(quote(&v).is_err());
+        for row in models()["text"].as_array().unwrap() {
+            let id = &row["id"];
+            let q = json!({"kind":"text","model":id,"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":0},"output_tokens":1,"total_tokens":101}});
+            assert!(quote(&q).is_ok(), "{id}");
         }
     }
     #[test]

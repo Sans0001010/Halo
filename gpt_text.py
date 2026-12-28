@@ -1,6 +1,7 @@
 """Single-attempt Responses API streaming with optional local action proposals."""
 import http.client
 import json
+import re
 import socket
 import ssl
 import time
@@ -97,17 +98,42 @@ def compact_payload(context, summary):
                     "不添加推测或授权信息。只输出摘要，控制在约 600 字内。"))
 
 
-def receipt(response, model=MODEL):
-    if (response.get("model") != model or response.get("service_tier") != "default"
-            or response.get("status") != "completed" or response.get("error")
-            or response.get("incomplete_details") or response.get("max_output_tokens", MAX_OUTPUT) != MAX_OUTPUT):
+def configure(body, model):
+    spec=halo_core.model("text",model)
+    body.update(model=model,max_output_tokens=spec.get("output",MAX_OUTPUT))
+    if model.startswith("gpt-4") or model=="chat-latest":
+        body.pop("reasoning",None)
+    elif "-pro" in model:
+        body["reasoning"]={"effort":"medium"}
+    elif model.startswith("gpt-6") or model=="gpt-5.3-codex":
+        body["reasoning"]={"effort":"low"}
+    else:
+        body["reasoning"]={"effort":"none"}
+    return body
+
+
+def receipt(response, model=MODEL, *, incomplete=False):
+    spec=halo_core.model("text",model)
+    limit=spec.get("output",MAX_OUTPUT)
+    actual=response.get("model")
+    # Only an unpinned alias may resolve to a dated snapshot of the same family.
+    same=(actual==model or (model==spec.get("family") and isinstance(actual,str)
+          and re.fullmatch(re.escape(model)+r"-20\d\d-\d\d-\d\d",actual)))
+    if (not same or response.get("service_tier") != "default" or response.get("error")
+            or response.get("max_output_tokens",limit)!=limit):
+        raise TextError()
+    if incomplete:
+        if (response.get("status")!="incomplete" or
+                (response.get("incomplete_details") or {}).get("reason")!="max_output_tokens"):
+            raise TextError()
+    elif response.get("status")!="completed" or response.get("incomplete_details"):
         raise TextError()
     u = response["usage"]
     incoming, outgoing = u["input_tokens"], u["output_tokens"]
     cached = u["input_tokens_details"]["cached_tokens"]
     total = u["total_tokens"]
     if (any(type(x) is not int for x in (incoming, outgoing, cached, total))
-            or not 0 <= cached <= incoming or incoming < 1 or not 1 <= outgoing <= MAX_OUTPUT
+            or not 0 <= cached <= incoming or incoming < 1 or not 1 <= outgoing <= limit
             or total != incoming + outgoing):
         raise TextError()
     try:
@@ -202,7 +228,10 @@ class TextTurn:
                                 result.update(tool=tool, text=tool["args"].get("reply","以下是待确认的建议，尚未执行。"))
                         check()
                         return result
-                    elif kind in ("response.failed", "response.incomplete", "error"):
+                    elif kind=="response.incomplete":
+                        cost=receipt(event["response"],model,incomplete=True)
+                        return dict(text="",limited=True,cost_micros=cost)
+                    elif kind in ("response.failed", "error"):
                         raise TextError()
         except (TextError, InterruptedError):
             raise

@@ -34,6 +34,7 @@ public sealed partial class MainWindow{
         var title=Row(8);
         if(name!="设置"){
             var parent=name switch{
+                "模型目录"=>"GPT 与语音",
                 "生活与成长" or "私人时间线"=>"演示中心",
                 "晨报演练" or "起床与情境" or "卧室观察" or "电脑房观察" or "技能与扩展" or "模拟预算" or "更新与核准"=>"演示中心",
                 "手机配对" or "音色与音量上限"=>"声音与手机",
@@ -54,6 +55,7 @@ public sealed partial class MainWindow{
                 Link("\uE823","提醒记录");
                 if(!Demo)Link("\uE8A5","费用明细");break;
             case "GPT 与语音":ModelPage();break;
+            case "模型目录":ModelDirectory();break;
             case "待办":TasksPage();break;
             case "声音与手机":AudioPage();break;
             case "天气与位置":

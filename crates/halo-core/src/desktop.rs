@@ -132,6 +132,7 @@ fn allowed(area: &str, action: &str) -> bool {
                     | "compact"
                     | "continuous"
                     | "select_model"
+                    | "refresh_models"
                     | "cancel"
                     | "weather"
                     | "use_provider"

@@ -188,6 +188,14 @@ public sealed partial class MainWindow{
                 Assert(ModelName(kind)==name&&Engine.Text==ModelName("text"),"selected "+name);
             }
             await PickModel(0,"GPT-5.5","text");
+            await PickModel(0,"GPT-6.2 Sol","text");
+            Page("模型目录");
+            var searchPanel=(Grid)options!.Children[0];
+            var modelSearch=searchPanel.Children.OfType<TextBox>().Single();
+            modelSearch.Text="6.2-sol";
+            await Shot("sol-search",options);
+            Assert(options.Children.OfType<StackPanel>().Last().Children.OfType<Button>().Count()==2,"filtered Sol catalog");
+            Page("GPT 与语音");
             await PickModel(1,"Realtime 2.1","voice");
             await PickModel(0,"GPT-5.4 mini","text");
             await PickModel(1,"Realtime 2.1 mini","voice");

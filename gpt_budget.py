@@ -148,7 +148,7 @@ class Budget:
             elif closing_month:
                 reason = "即将跨月，请在下月重新核对余额。"
         return dict(enabled=data["enabled"], provider=bool(data.get("provider")), continuous=data.get("continuous") is True,
-                    text_model=data.get("text_model"), voice_model=data.get("voice_model"),
+                    text_model=data.get("text_model"), voice_model=data.get("voice_model"),catalog=data.get("catalog",{}),
                     suspended=bool(data.get("suspended")), has_key=bool(data["credential"]), ready=not reason,
                     reason=reason, month=month, limit=limit, spent=spent, reserved=reserved,
                     remaining=remaining, balance=balance, expires_in=witness["expires"]-stamp if witness else 0,
@@ -218,6 +218,7 @@ class Budget:
                 raise _Blocked("请先结束本次请求并核实费用，再更换密钥。")
             # Nested protection keeps the secret encrypted even in a decoded snapshot.
             data["credential"] = protect(key.encode("ascii")).hex()
+            data.pop("catalog",None)
             data["continuous"] = False
             if data.get("provider"):
                 data.update(provider=False,enabled=False,suspended=False)
@@ -232,6 +233,28 @@ class Budget:
             data["continuous"] = enabled
         self._run(change)
 
+    def catalog(self):
+        return self._run(lambda data,_: data.get("catalog",{}), viewing=True)
+
+    def refresh_catalog(self, valid):
+        from gpt_catalog import fetch
+        def identify(data, timing):
+            if not data["enabled"] or not data["credential"]:
+                raise _Blocked("请先连接 GPT。")
+            return data["credential"]
+        credential=self._run(identify,viewing=True)
+        if not valid():
+            raise ValueError("此次读取已取消。")
+        ids=fetch(protect(bytes.fromhex(credential),read=True).decode("ascii"))
+        if not valid():
+            raise ValueError("此次读取已取消。")
+        def store(data,timing):
+            if identify(data,timing)!=credential:
+                raise _Blocked("项目已更换，请重新刷新。")
+            data["catalog"]=dict(ids=ids,updated=timing[0])
+            return data["catalog"]
+        return self._run(store)
+
     def select_model(self, kind, model, reserve):
         import halo_core
         if (kind not in KINDS or type(model) is not str or not _amount(reserve)
@@ -240,6 +263,8 @@ class Budget:
         def change(data, timing):
             if data["pending"] or not data["enabled"]:
                 raise _Blocked("请先结束当前请求并启用 GPT。")
+            if data.get("catalog") and model not in data["catalog"]["ids"]:
+                raise _Blocked("这个项目没有列出该型号，请先刷新模型。")
             data[kind+"_model"] = model
         self._run(change)
 

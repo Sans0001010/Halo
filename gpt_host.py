@@ -33,6 +33,8 @@ class GPTService:
         self.monitor_seen=0
         self.interrupted_local=None
         self.read_turn=None
+        self.refreshing=False
+        self.catalog_error=""
 
     def prepare_read(self, work):
         """Bind speech to this request and saved speaker, never to an arbitrary client string."""
@@ -117,7 +119,9 @@ class GPTService:
 
     def view(self):
         state = self.budget.view()
-        state["models"] = halo_core.models()
+        import gpt_catalog
+        state["models"] = gpt_catalog.visible(halo_core.models(),state.pop("catalog",{}))
+        state["models"].update(refreshing=self.refreshing,issue=self.catalog_error)
         state["text_model"] = state.get("text_model") or gpt_text.MODEL
         state["voice_model"] = state.get("voice_model") or gpt_realtime.MODEL
         try:
@@ -164,6 +168,26 @@ class GPTService:
             return {}
         require(not self.running and not h.listen_ticket and not h.transcribing,
                 "请先结束当前语音或问答。")
+        if action=="refresh_models" and params=={"confirmed":True} and params["confirmed"] is True:
+            require(not self.refreshing,"正在更新。")
+            self.refreshing=True
+            self.catalog_error=""
+            epoch=h.epoch
+            def valid():
+                return h.active() and not h.guest and not h.privacy and not h.closing.is_set() and h.epoch==epoch
+            def refresh():
+                try:
+                    self.budget.refresh_catalog(valid)
+                except (ValueError,OSError):
+                    self.catalog_error="无法更新，保留上次结果。请检查网络和项目的模型读取权限。"
+                finally:
+                    self.refreshing=False
+            try:
+                threading.Thread(target=refresh,name="HaloModels",daemon=True).start()
+            except RuntimeError:
+                self.refreshing=False
+                raise ValueError("无法启动模型刷新。") from None
+            return {}
         if action == "plan":
             # No request or side effect. The planner only reports which command would run.
             from life import chat_command, QUIET, STOP, _normalized
@@ -313,7 +337,7 @@ class GPTService:
         if voice:
             client.model = model
         else:
-            payload["model"] = model
+            gpt_text.configure(payload,model)
         ticket = self.budget.reserve(maximum, "voice" if voice else "text")
         work = dict(_empty(), id=secrets.token_hex(16), busy=True, model=model)
         if background:
@@ -423,6 +447,8 @@ class GPTService:
                     error = (detail or "请检查密钥、网络和官方余额。") + "费用未核实，已保留本轮预留额并暂停。"
                 elif cancel.is_set():
                     error = "本次请求已停止。"
+                elif result.get("limited"):
+                    error = "本轮达到生成长度上限，已按用量结算，未执行任何操作。"
                 elif voice and work.get("interrupted"):
                     answer=""
                 elif work.get("compacting"):

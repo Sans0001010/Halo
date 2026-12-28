@@ -22,8 +22,34 @@ public sealed partial class MainWindow{
     JsonNode? SelectedModel(string kind)=>state["models"].Rows(kind)
         .FirstOrDefault(x=>x.S("id")==state.S(kind+"_model"));
     string ModelName(string kind)=>SelectedModel(kind)?.S("name")??"选择型号";
+    static int ModelOrder(JsonNode item)=>item.S("family") switch {
+        "gpt-6.2-sol"=>0,"gpt-6.1-terra"=>1,"gpt-6-luna"=>2,"gpt-6.3-astra"=>3,
+        _ when item.S("id").EndsWith("-healthcare")=>9,
+        _ when item.S("family").StartsWith("gpt-6")=>4,
+        _ when item.S("family").StartsWith("gpt-5.6")=>5,
+        _=>6
+    };
+    static string Rate(JsonNode item,string kind){
+        double divisor=kind=="voice"?10.0:1000.0;
+        return $"输入 ${item.N("input_rate")/divisor:0.###}   输出 ${item.N("output_rate")/divisor:0.###}";
+    }
+    async Task ChooseModel(string kind,JsonNode choice){
+        string id=choice.S("id"),page=section;
+        if(id==state.S(kind+"_model"))return;
+        var previous=SelectedModel(kind);
+        long reserve=choice.N("reserve");
+        async Task<bool> Save()=>await Act("gpt","select_model",new{kind,model=id,reserve,confirmed=true});
+        if(previous==null||reserve>previous.N("reserve")){
+            string unit=kind=="text"?"文字":"音频";
+            Confirm($"切换到 {choice.S("name")}？\n\n每百万{unit} token\n{Rate(choice,kind)}\n\n每次请求预留 ${reserve/1e6:F2}，按用量结算。月上限不变。",Save);
+            return;
+        }
+        bool ok=await Save();
+        if(page==section&&ok)Page(page);
+    }
     void ModelPicker(string kind,string label){
-        var items=state["models"].Rows(kind).ToList();
+        var items=state["models"].Rows(kind).OrderBy(ModelOrder)
+            .GroupBy(x=>x.S("family")).Select(g=>g.FirstOrDefault(x=>x.S("id")==state.S(kind+"_model"))??g.First()).ToList();
         var previous=SelectedModel(kind);
         int index=items.FindIndex(x=>x.S("id")==state.S(kind+"_model"));
         var picker=new ComboBox{Header=label,HorizontalAlignment=HorizontalAlignment.Stretch,
@@ -33,19 +59,67 @@ public sealed partial class MainWindow{
         picker.SelectionChanged+=async (_,_)=>{
             if(section!="GPT 与语音"||picker.SelectedIndex<0||picker.SelectedIndex==index||!picker.IsEnabled)return;
             var choice=items[picker.SelectedIndex];
-            long reserve=choice.N("reserve");
-            string model=choice.S("id");
-            async Task<bool> Save()=>await Act("gpt","select_model",new{kind,model,reserve,confirmed=true});
-            if(previous==null||reserve>previous.N("reserve")){
-                Confirm($"将{label}切换到 {choice.S("name")}？\n\n每次请求最多预留 ${reserve/1e6:F2}，按实际用量结算。月上限不变。",Save);
-                return;
-            }
             picker.IsEnabled=false;
-            if(await Save()){
-                if(section=="GPT 与语音")Page(section);
-            }else{picker.SelectedIndex=index;picker.IsEnabled=true;}
+            await ChooseModel(kind,choice);
+            picker.SelectedIndex=index;picker.IsEnabled=true;
         };
         Add(picker);
+    }
+    static string OtherUse(string id){
+        if(id.Contains("translat"))return "翻译";
+        if(id.Contains("transcrib")||id.Contains("whisper"))return "语音转写";
+        if(id.Contains("tts"))return "语音合成";
+        if(id.Contains("image"))return "图像生成";
+        if(id.Contains("embedding"))return "向量";
+        if(id.Contains("moderation"))return "审核";
+        if(id.Contains("search"))return "搜索接口";
+        if(id.Contains("live"))return "Live 接口";
+        if(id.Contains("audio"))return "音频接口";
+        return "未适配";
+    }
+    void ModelDirectory(){
+        var models=state["models"];
+        var search=new TextBox{PlaceholderText="搜索型号或版本",MaxLength=120};
+        var refresh=Icon("\uE72C","从 OpenAI 刷新模型列表",async ()=>{
+            if(await Act("gpt","refresh_models",new{confirmed=true})&&section=="模型目录")Page(section);
+        });
+        Add(Two(search,refresh));
+        bool loading=models.B("refreshing");
+        refresh.IsEnabled=!loading;
+        if(loading)Add(Sub("正在读取 OpenAI 项目…",12));
+        else if(models.S("issue")!="")Add(Sub(models.S("issue"),12));
+        else if(models.N("updated")==0)Add(Sub("当前为内置目录。刷新可查看项目型号。",12));
+        var rows=Column(4);Add(rows);
+        void ListModels(){
+            rows.Children.Clear();
+            string q=search.Text.Trim();
+            bool Match(string s)=>s.Contains(q,StringComparison.OrdinalIgnoreCase);
+            foreach(string kind in new[]{"text","voice","other"}){
+                var group=models.Rows(kind).Where(x=>kind=="other"?Match(x.ToString())||Match(OtherUse(x.ToString())):
+                    Match(x.S("name"))||Match(x.S("id"))).OrderBy(x=>kind=="other"?0:ModelOrder(x)).ToArray();
+                if(group.Length==0)continue;
+                string label=kind=="text"?"文字聊天":kind=="voice"?"实时通话":"其他用途 · 仅查看";
+                rows.Children.Add(Sub($"{label}   {group.Length}",13));
+                foreach(var m in group){
+                    if(kind=="other"){
+                        rows.Children.Add(Two(Text(m.ToString(),12),Sub(OtherUse(m.ToString()),12)));
+                        continue;
+                    }
+                    var btn=Btn("",async ()=>await ChooseModel(kind,m));
+                    bool picked=state.S(kind+"_model")==m.S("id");
+                    btn.IsEnabled=!picked&&!voiceOn&&pending==null&&!state.B("busy");
+                    btn.HorizontalAlignment=btn.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+                    var copy=Column(2);
+                    copy.Children.Add(Text(m.S("id"),13,true));
+                    copy.Children.Add(Sub(Rate(m,kind)+(kind=="text"?" / 百万文字 token":" / 百万音频 token"),11));
+                    btn.Content=Two(copy,Text(picked?"✓":"",14));
+                    rows.Children.Add(btn);
+                }
+            }
+            if(rows.Children.Count==0)rows.Children.Add(Sub("没有找到匹配的型号。",13));
+        }
+        ListModels();search.TextChanged+=(_,_)=>ListModels();
+        updateModal=()=>{if(loading&&!state["models"].B("refreshing"))Page("模型目录");};
     }
     void ModelPage(){
         var money=state["budget"];
@@ -53,6 +127,9 @@ public sealed partial class MainWindow{
         if(Cloud){
             ModelPicker("text","文字聊天");
             ModelPicker("voice","实时通话");
+            var models=state["models"];
+            int count=new[]{"text","voice","other"}.Sum(key=>models.Rows(key).Count());
+            Link("\uE8F1","模型目录",value:models.N("updated")>0?count+" 个":"");
             Add(Sub("主动问候和前文摘要使用 GPT-5.4 mini",12));
         }else Add(Text("连接 GPT",16,true));
         if(Cloud&&!state.B("ready"))Add(Sub(state.S("reason"),13));
