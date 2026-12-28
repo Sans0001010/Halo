@@ -8,7 +8,7 @@ from life import clean, key, need, SENSITIVE
 from reminder_rules import SECRET, REMEMBER, RECALL, create, summary
 
 DEFAULTS = dict(enabled=True, context=False, notifications=False, checkins=False, voice=False, tools=True,
-                smart=False,weather=False,location=False,direct_actions=False)
+                smart=False,weather=False,location=False,direct_actions=False,learning=False)
 
 
 def data(d):

@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime
 import time
 import re
+import continuity
 
 from assistant_memory import DEFAULTS, OwnerActions, data
 from life import key, need, SENSITIVE
@@ -71,6 +72,7 @@ class Attention(OwnerActions):
         return {**DEFAULTS, **data(self.life._state)["options"]}
 
     def reset_context(self):
+        self.work_started = 0
         self.kind = "unknown"
         self.idle = -1
         self.previous = ""
@@ -112,6 +114,10 @@ class Attention(OwnerActions):
             self.reset_context()
             return
         self.last_sample = now
+        if kind=="work" and self.kind!="work":
+            self.work_started=now
+        elif kind!="work":
+            self.work_started=0
         if kind == "game":
             if self.kind != "game":
                 self.in_game_since = now
@@ -206,11 +212,21 @@ class Attention(OwnerActions):
         else:
             t["due"] = None
 
+    @staticmethod
+    def feedback(a,row,event,now):
+        if row.get("smart"):
+            mode="语音" if row.get("voice")=="sent" else "文字"
+            kind="监督" if row.get("goal") else row.get("topic","交流")
+            recent=[r for r in a.get("feedback",[]) if 0<=now-r["at"]<14*86400]
+            a["feedback"]=(recent+[dict(at=int(now),event=f"{kind}·{mode}·{event}")])[-32:]
+
     def _prune(self, d, a, now):
         kept = []
         for row in a["deliveries"]:
             if _valid(d,row,now):
                 kept.append(row)
+            elif row.get("smart") and row["expires"]<=now and not row.get("dismissed"):
+                self.feedback(a,row,"看过未接话" if row["seen"] else "未确认看到",now)
             elif row["expires"] <= now and row["task"]:
                 t = _task(d,row)
                 if t and t.get("outstanding") == row["id"]:
@@ -315,12 +331,14 @@ class Attention(OwnerActions):
         a.update(day=day,count=count+1,last_chat=now)
         return row
 
-    def _play(self, row, now):
+    def _play(self, row, now,spoken=None):
         h, s = self.host, self.host.sound
         idx = 0 if datetime.fromtimestamp(now).hour<12 else 1 if datetime.fromtimestamp(now).hour<18 else 2
         sentence = VOICE if row["kind"] == "task" else PROMPTS[idx][1]
         if row.get("smart"):
-            sentence="有条新消息，方便的时候看看吧。" if row.get("shared") else row["text"]
+            if not spoken:
+                return
+            sentence=spoken
         try:
             if h.active() and self._may_speak(now):
                 uid = row["id"]
@@ -375,7 +393,12 @@ class Attention(OwnerActions):
             # No per-second writes or copying of the timeline while idle.
             due = any(t["due"] and t["due"] <= now for t in current["tasks"])
             dirty = any(not _valid(current,r,now) for r in old["deliveries"])
-            check = self.options["checkins"] and not blocked and now-self.last_input >= 180
+            # Work can be an opportunity for a quiet card. Audio, meetings,
+            # explicit focus and user controls still have their own veto.
+            smart=self.options["smart"]
+            opportunity=not blocked or (smart and self.kind=="work"
+                         and not self._quiet(current,now) and not h.sound.cancel)
+            check = self.options["checkins"] and opportunity and now-self.last_input >= (60 if smart else 180)
             if not (due or dirty or check):
                 return
             d = deepcopy(current)
@@ -383,7 +406,7 @@ class Attention(OwnerActions):
             self._prune(d,a,now)
             row = self._next_task(d,a,now,blocked)
             pending=None
-            if not row and check and not blocked and now-self.last_alert > 300:
+            if not row and check and now-self.last_alert > (60 if smart else 300):
                 if self.options["smart"]:
                     pending=self.companion.propose(d,a,now)
                 elif not h.cloud.budget.view().get("has_key"):
@@ -504,6 +527,7 @@ class Attention(OwnerActions):
                 except ValueError:
                     pass  # unavailable measurements must not prevent private-mode controls
             return dict(options=opt,situation=state,reason=reason,speaker=self._speaker(audio),rhythm=rhythm,
+                        leads=[{k:r[k] for k in ("id","text","kind","owner","version","at")} for r in continuity.visible(a)],
                         log=deepcopy(a["log"][:10]),memories=deepcopy(a["memories"][::-1]),
                         inbox=inbox, supports=True)
 
@@ -520,14 +544,14 @@ class Attention(OwnerActions):
                 need(set(p)=={"key","value"} and type(p["key"]) is str and p["key"] in DEFAULTS
                      and type(p["value"]) is bool)
                 k, value = p["key"], p["value"]
-                need(not h.demo or k not in ("voice","notifications","context","checkins","smart","weather","location") or not value,
+                need(not h.demo or k not in ("voice","notifications","context","checkins","smart","weather","location","learning") or not value,
                      "无声演示不启用主动外放或系统通知。")
                 if k=="direct_actions":
                     need(not h.demo and not h.cloud.running,"请先结束当前请求。")
                     need(not value or opt["tools"],"请先开启 GPT 工具。")
                     self.review=None
                 if value and k=="smart":
-                    need(opt["context"] and opt["checkins"],"请先开启电脑使用状态和日间问候。")
+                    need(opt["context"] and opt["checkins"],"请先开启电脑使用状态和主动聊天。")
                 if value and k=="location":
                     need(opt.get("weather"),"请先开启在线天气。")
                 if not value and k=="weather":
@@ -551,16 +575,24 @@ class Attention(OwnerActions):
                 if k=="tools" and not value:
                     opt["direct_actions"]=False
                     self.review = None
-                if not value and k in ("smart","enabled","tools","context","checkins"):
+                if not value and k in ("smart","enabled","tools","context","checkins","learning"):
                     self.companion.opener=None
                     self.companion.last_result=""
+                    a["deliveries"]=[r for r in a["deliveries"] if not r.get("linked")]
                 if not value and h.cloud.running:
                     work=h.cloud.running[0]
-                    if ((k in ("smart","context","enabled","checkins","tools") and work.get("decision")) or
+                    if ((k in ("smart","context","enabled","checkins","tools","learning") and work.get("decision")) or
                             (k in ("weather","location") and work.get("weather"))):
                         h.cloud.stop()
                 opt[k] = value
                 result["reply"] = "已保存。"
+            elif action=="edit_lead":
+                need(not h.demo and not h.cloud.running,"请等待这轮对话结束。")
+                continuity.edit(self,a,p)
+                self.companion.opener=None
+                self.review=None
+                a["deliveries"]=[r for r in a["deliveries"] if not r.get("linked")]
+                h.cloud.stop(clear=True)
             elif action=="test_notice" and not p:
                 need(opt["notifications"] and opt["enabled"] and not h.demo and not self._quiet(d,now),
                      "请在可接收通知时重试。")
@@ -573,6 +605,8 @@ class Attention(OwnerActions):
                 need(not h.cloud.running,"请先等待 GPT 完成本轮回答。")
                 result = self.edit_memory(action,p,a)
                 if action=="forget" or (action=="share" and p.get("enabled") is False):
+                    a["leads"]=[r for r in a.get("leads",[]) if p["id"] not in r.get("refs",[])]
+                    a["deliveries"]=[r for r in a["deliveries"] if not r.get("linked") and not r.get("shared")]
                     h.cloud.stop(clear=True)
                     self.companion.opener=None
                     self.review = None
@@ -599,6 +633,7 @@ class Attention(OwnerActions):
                     _log(a,now,"提醒已在前台显示。")
                 if action in ("dismiss","respond"):
                     if item.get("smart"):
+                        self.feedback(a,item,"接话" if action=="respond" else "略过",now)
                         self.companion.activity("reply" if action=="respond" else "decline",a=a)
                     item["dismissed"] = True
                 self.last_input = now

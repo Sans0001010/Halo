@@ -65,8 +65,9 @@ public sealed partial class MainWindow{
             case "主动提醒与记忆":
                 Toggle("enabled","主动联系");Toggle("notifications","静音通知");
                 Toggle("context","判断电脑状态","仅使用空闲程度、全屏状态与前台类别。");
-                Toggle("checkins","日间问候");
-                Toggle("smart","由 GPT 决定时机与话题","将时段、空闲程度、应用类别、14 天互动统计、近期问候主题和允许共享的记忆交给 OpenAI。每天最多 12 次，每次预留 $0.03。");
+                Toggle("checkins","主动聊天");
+                Toggle("smart","由 GPT 决定时机与话题","根据使用状态、互动习惯和已授权目标判断。工作时只发文字。");
+                if(!Demo)Toggle("learning","接续主会话","在本机加密保存未完话题、偏好和习惯线索，供 GPT 对话和主动联系使用。可在成长中管理。");
                 Toggle("voice","语音播报主动提醒");Toggle("tools","允许 GPT 处理事项和使用共享记忆");
                 if(!Demo&&state["options"].B("tools"))
                     Toggle("direct_actions","直接办理日常事项","按你的文字或语音创建待办、提醒，保存普通记忆。明确交代的监督目标和进展可供 GPT 跟进。敏感变更仍需核准。");
@@ -92,6 +93,7 @@ public sealed partial class MainWindow{
             case "生活与成长" when Demo:Library();break;
             case "私人时间线" when Demo:Timeline();break;
             case "提醒记录":ReminderLog();break;
+            case "管理线索":LeadPage();break;
             case "费用明细":Billing();break;
             case "手机配对":Pairing();break;
             case "音色与音量上限":Tuning();break;

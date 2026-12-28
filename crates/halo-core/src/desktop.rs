@@ -150,6 +150,7 @@ fn allowed(area: &str, action: &str) -> bool {
                 "attention",
                 "say"
                     | "stop_coaching"
+                    | "edit_lead"
                     | "seen"
                     | "respond"
                     | "dismiss"
@@ -250,7 +251,7 @@ fn snapshot(d: &Value) -> Result<Value, &'static str> {
         .filter(|m| m["shared"] == true || m["share"] == true)
         .map(|m| &m["id"])
         .collect();
-    Ok(json!({
+    let mut snapshot = json!({
         "epoch":d["epoch"], "result":d["result"], "locked":false,
         "cloud":g["enabled"], "continuous":g["continuous"], "ready":g["text_ready"],"reason":g["reason"],
         "models":g["models"], "text_model":g["text_model"], "voice_model":g["voice_model"],
@@ -267,7 +268,9 @@ fn snapshot(d: &Value) -> Result<Value, &'static str> {
         "sim":if demo(){json!({"morning":d["morning"],"senses":d["senses"],"platform":d["platform"]})}else{Value::Null},
         "bills":{"month":g["month"],"by_kind":g["by_kind"],"balance":g["balance"],"expires_in":g["expires_in"]},
         "tasks":tasks,"target":life["target"],"quiet":life["day_quiet"]
-    }))
+    });
+    snapshot["leads"] = a["leads"].clone();
+    Ok(snapshot)
 }
 pub fn request(v: &Value) -> Result<Value, &'static str> {
     let area = v["area"].as_str().ok_or(INVALID)?;

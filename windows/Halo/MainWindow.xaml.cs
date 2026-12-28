@@ -255,7 +255,13 @@ public sealed partial class MainWindow : Window {
         if(visibleIds.Count>0)ViewInbox(this,new RoutedEventArgs());
         else OpenPage("待办");
     }
-    HashSet<string> Shared()=>state["options"].B("tools")?state.Rows("shared").Select(m=>m.ToString()).ToHashSet():new();
+    HashSet<string> Shared(){
+        if(!state["options"].B("tools"))return new();
+        var ids=state.Rows("shared").Select(m=>m.ToString()).ToHashSet();
+        if(state["options"].B("learning")&&state["options"].B("smart")&&state.B("continuous"))
+            foreach(var note in state.Rows("leads"))ids.Add(note.S("id"));
+        return ids;
+    }
     static bool Down(VirtualKey key)=>(InputKeyboardSource.GetKeyStateForCurrentThread(key)&CoreVirtualKeyStates.Down)!=0;
     void InputFocus(){if(Active&&modal==null&&hub=="")Entry.Focus(FocusState.Programmatic);}
     void ToggleSide(object sender,RoutedEventArgs e)=>Shell.IsPaneOpen=!Shell.IsPaneOpen;

@@ -9,6 +9,7 @@ import time
 import gpt_tools
 import dialogue
 import halo_core
+import continuity
 
 MODEL = "gpt-5.4-mini-2026-03-17"
 RESERVE_MICROS = 30_000
@@ -112,9 +113,13 @@ def configure(body, model):
     return body
 
 
-def receipt(response, model=MODEL, *, incomplete=False):
+def receipt(response, model=MODEL, *, incomplete=False, ceiling=None):
     spec=halo_core.model("text",model)
     limit=spec.get("output",MAX_OUTPUT)
+    if ceiling is not None:
+        if type(ceiling) is not int or not 1<=ceiling<=limit:
+            raise TextError()
+        limit=ceiling
     actual=response.get("model")
     # Only an unpinned alias may resolve to a dated snapshot of the same family.
     same=(actual==model or (model==spec.get("family") and isinstance(actual,str)
@@ -165,6 +170,8 @@ class TextTurn:
 
     def run(self, key, body, on_text):
         model = halo_core.model("text",body.get("model"))["id"]
+        linked=body.get("text",{}).get("format",{}).get("name")=="halo_dialogue"
+        visible=""
         deadline = time.monotonic() + 36
         try:
             proposals = gpt_tools.ProposalStream(body)
@@ -211,10 +218,16 @@ class TextTurn:
                         if type(part) is not str or len(answer) + len(part) > 16384:
                             raise TextError()
                         answer += part
-                        on_text(part)
+                        if linked and kind=="response.output_text.delta":
+                            reply=continuity.partial(answer)
+                            if reply.startswith(visible) and len(reply)>len(visible):
+                                on_text(reply[len(visible):])
+                                visible=reply
+                        else:
+                            on_text(part)
                     elif kind == "response.completed":
                         response = event["response"]
-                        result = dict(text=answer.strip(), cost_micros=receipt(response,model))
+                        result = dict(text=answer.strip(), cost_micros=receipt(response,model,ceiling=body["max_output_tokens"]))
                         try:
                             tool = proposals.finish(response)
                         except gpt_tools.NotRequested:
@@ -226,10 +239,12 @@ class TextTurn:
                             if tool:
                                 result["alternative"] = proposals.alternative
                                 result.update(tool=tool, text=tool["args"].get("reply","以下是待确认的建议，尚未执行。"))
+                            elif linked and not proposals.refused:
+                                continuity.unpack(result)
                         check()
                         return result
                     elif kind=="response.incomplete":
-                        cost=receipt(event["response"],model,incomplete=True)
+                        cost=receipt(event["response"],model,incomplete=True,ceiling=body["max_output_tokens"])
                         return dict(text="",limited=True,cost_micros=cost)
                     elif kind in ("response.failed", "error"):
                         raise TextError()

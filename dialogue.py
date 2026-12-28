@@ -39,7 +39,7 @@ FIELDS = {
     "recall": ("在本机展示记忆，不能把结果发回模型。", {"query":("检索词，查询全部用 *。",80)}),
     "start_coaching": ("用户希望督促或陪跑时沿用上下文中的目标，自己选首次考虑联系的时机。视情况联系，无法保证准点。", {
         "title":TITLE, "until":("目标截止的本地日期 YYYY-MM-DD，今天用 today，未指定时先建议今天。",10),
-        "minutes":("首次考虑联系前等待的分钟数，用15到360之间的整数字符串。",3)}),
+        "minutes":("根据目标和用户意愿决定首次考虑联系前的分钟数，1到1440之间的整数字符串。",4)}),
     "change_task": ("从上下文定位用户要修改的任务或跟进目标。只依据用户说过的进展。", {
         "target":("任务标题中的连续原词，指代最近一项时填 current。",80),
         "action":("仅限 done 完成、cancel 取消任务、stop 停止监督但保留任务、progress 更新监督进度、later 稍后提醒。",12),
@@ -158,15 +158,15 @@ def preview(owner, tool, body):
         plan.update(title=title,model_message=args["message"])
         label=summary(plan)+"\n"+args["message"]
     elif name=="start_coaching":
-        need(owner.companion.allowed(),"请先在主动提醒中开启 GPT 判断、日间问候和电脑状态。")
+        need(owner.companion.allowed(),"请先在主动提醒中开启 GPT 判断、主动聊天和电脑状态。")
         day=datetime.fromtimestamp(now).date() if args["until"]=="today" else datetime.strptime(args["until"],"%Y-%m-%d").date()
         end=datetime.combine(day+timedelta(days=1),datetime.min.time()).timestamp()
-        minutes=integer(args["minutes"],15,360)
+        minutes=integer(args["minutes"],1,1440)
         need(now+minutes*60<end<=now+31*86400,"请核对跟进截止日期与首次联系时间。")
         match=[t for t in d["tasks"] if t["title"]==title and t["state"] not in ("done","cancel") and t["module"]=="agenda"]
         need(len(match)<=1,"存在同名待办，请先选择具体任务。")
         plan=dict(until=end,minutes=minutes,task=match[0]["id"] if match else "",version=match[0]["version"] if match else 0)
-        label=f"跟进「{title}」至 {day:%m 月 %d 日}结束，{minutes} 分钟后开始判断。\n允许将此目标、截止日期及另行确认的进展用于 GPT 判断。每天最多 12 次判断、2 次主动联系，与日间问候共享限额。"
+        label=f"跟进「{title}」至 {day:%m 月 %d 日}结束，{minutes} 分钟后开始判断。\n允许将目标、截止日期及进展用于 GPT 判断。"
     elif name=="change_task":
         t=find_task(d,args["target"])
         action=args["action"]
@@ -223,7 +223,7 @@ def execute(owner, item, d, a, now):
         t.update(coaching=dict(until=plan["until"],next=now+plan["minutes"]*60,progress="",revision=key()))
         history=a.get("habits",{})
         if history.get("next",0)>t["coaching"]["next"]:
-            history["next"]=ceil(max(history.get("last",0)+900,history.get("offered",0)+2700,t["coaching"]["next"]))
+            history["next"]=ceil(max(history.get("declined_until",0),t["coaching"]["next"]))
         d["focus"]=t["id"]
         label="跟进已开启"
     elif name=="change_task":

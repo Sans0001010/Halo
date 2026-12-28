@@ -118,7 +118,8 @@ class Life:
                 self._record(self._state, now, "journal", "演练样本 · 今天练习了点咖啡。", "", "", sample=True)
             self._commit(self._state)
         forgotten = self._tombstones.load().get("ids", [])
-        persisted = self._state["records"] + self._state.get("assistant",{}).get("memories", [])
+        persisted = (self._state["records"] + self._state.get("assistant",{}).get("memories", [])
+                     + self._state.get("assistant",{}).get("leads",[]))
         if forgotten and any(r["id"] in forgotten for r in persisted):
             for uid in forgotten:
                 self._expunge(self._state, uid)
@@ -376,7 +377,8 @@ class Life:
         if "assistant" in d:
             a = d["assistant"]
             a["memories"] = [m for m in a["memories"] if m["id"] != uid]
-        # No persisted summaries, embeddings, or search index exist. They only exist in view().
+            if "leads" in a:
+                a["leads"]=[r for r in a["leads"] if r["id"]!=uid and uid not in r.get("refs",[])]
 
     def _memory(self, d, action, b, now):
         row = next((r for r in d["records"] if r["id"] == b.get("id")), None)

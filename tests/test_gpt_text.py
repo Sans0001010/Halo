@@ -107,6 +107,16 @@ class OfflineTransport:
 
 
 class StreamTests(OfflineTransport, unittest.TestCase):
+    def test_stream_only_the_spoken_reply_not_the_private_metadata(self):
+        import continuity
+        continuity.attach(self.body)
+        reply='好呀！\n先从“树林”开始 🖌️'
+        note=dict(kind='偏好',note='水彩插画',replace=0,after_minutes=0)
+        raw=json.dumps(dict(reply=reply,**note))
+        self.prepare(b''.join(_event('response.output_text.delta',delta=c) for c in raw)+_done())
+        self.assertEqual(self.invoke(),dict(text=reply,lead=note,cost_micros=61))
+        self.assertEqual(''.join(self.parts),reply)
+
     def test_selected_model_and_cache_rate_are_bound_to_request(self):
         model='gpt-5.5-2026-04-23'
         self.body['model']=model

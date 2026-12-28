@@ -130,7 +130,8 @@ public sealed partial class MainWindow{
             var models=state["models"];
             int count=new[]{"text","voice","other"}.Sum(key=>models.Rows(key).Count());
             Link("\uE8F1","模型目录",value:models.N("updated")>0?count+" 个":"");
-            Add(Sub("主动问候和前文摘要使用 GPT-5.4 mini",12));
+            var automatic=state["options"].B("learning")&&state.S("text_model")=="gpt-6.2-sol"?"GPT-6.2 Sol":"GPT-5.4 mini";
+            Add(Sub($"主动判断用 {automatic}，摘要用 GPT-5.4 mini",12));
         }else Add(Text("连接 GPT",16,true));
         if(Cloud&&!state.B("ready"))Add(Sub(state.S("reason"),13));
         if(money?["limit"]!=null)Add(Sub($"本月已用 {money.N("spent")/1e6:F4} 美元    预留 {money.N("reserved")/1e6:F2}    上限 {money.N("limit")/1e6:F0}",13));

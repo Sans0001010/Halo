@@ -92,7 +92,7 @@ public sealed partial class MainWindow {
         if(force)UpdateNav();
         if(!Active||hub=="")return;
         var version=hub switch{
-            "成长"=>state["rhythm"]?.ToString()+state["options"]?.ToString()+state["memories"]?.ToString()+state["tasks"]?.ToString(),
+            "成长"=>state["rhythm"]?.ToString()+state["options"]?.ToString()+state["memories"]?.ToString()+state["tasks"]?.ToString()+state["leads"]?.ToString(),
             "家"=>state["sim"]?["senses"]?["cameras"]?.ToString()??"home",
             _=>state["nights"]?.ToString()??"sleep"
         };

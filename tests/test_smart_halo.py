@@ -104,7 +104,8 @@ class IntelligentContact(unittest.TestCase):
         self.assertIn('"接话":1', self.calls[1]["input"][0]["content"])
         self.assertNotIn("一支铅笔",self.calls[1]["input"][0]["content"])
         self.advance(4*3600)
-        self.assertEqual(len(self.calls),2)
+        self.assertEqual(len(self.calls),3)
+        self.assertEqual(self.h.life._state["assistant"]["count"],3)
 
     def test_opener_is_scoped_and_expires(self):
         self.advance(181)
@@ -119,6 +120,135 @@ class IntelligentContact(unittest.TestCase):
         self.assertEqual(lines[-1]["content"],"选第一种。")
         self.now+=1800
         self.assertIsNone(self.att.companion.follow(row["id"]))
+
+    def learn(self):
+        self.setting("learning")
+        self.b.continuous(True)
+        self.b.select_model("text","gpt-6.2-sol",180000)
+        self.client.side_effect=lambda key,body,emit:dict(text="先从调配青绿开始吧。",cost_micros=440,
+            lead=dict(kind="未完话题",note="尝试给松林插图上色",replace=0,after_minutes=4))
+
+    def test_primary_lead_restarts_and_can_be_corrected_or_forgotten(self):
+        from life import Life
+        self.learn()
+        q="我最近想给森林的画试一下水彩"
+        self.cloud.act("ask",dict(text=q,primary=True))
+        self.wait()
+        self.assertEqual(self.client.call_args.args[1]["text"]["format"]["name"],"halo_dialogue")
+        self.assertEqual(self.client.call_count,1)
+        clone=Life(self.b.path.parent/"profile-proof",clock=lambda:self.now)
+        self.h.life=self.att.life=clone
+        note=self.att.view()["leads"][0]
+        self.assertNotIn(q,str(clone._state))
+        self.assertNotIn("调配青绿",str(clone._state))
+        self.assertNotIn(note["text"],str(self.att.companion.foreground()))
+        self.cloud.act("ask",dict(text="那上次的事情呢",primary=True))
+        self.wait()
+        self.assertIn(note["text"],str(self.client.call_args.args[1]["input"]))
+        self.client.side_effect=self.response
+        self.choice="wait"
+        self.advance(181)
+        self.advance(61)
+        self.assertEqual(len(self.calls),2)
+        self.assertEqual(self.calls[-1]["model"],"gpt-6.2-sol")
+        self.assertEqual(self.calls[-1]["max_output_tokens"],768)
+        prompt=self.calls[-1]["input"][-1]["content"]
+        self.assertIn(note["text"],prompt)
+        self.assertNotIn(q,prompt)
+        self.assertNotIn("调配青绿",prompt)
+        self.assertIn("关心时间",prompt)
+        def change(row,text):
+            self.att.act("edit_lead",dict(id=row["id"],version=row["version"],text=text))
+        change(note,"正在画一幅落日")
+        current=self.att.view()["leads"][0]
+        self.assertTrue(current["owner"])
+        self.assertNotEqual(note["id"],current["id"])
+        self.assertIn("一幅落日",str(self.att.companion.foreground(linked=True)))
+        self.assertRaises(ValueError,change,note,"")
+        change(current,"")
+        self.assertFalse(self.att.view()["leads"])
+        self.assertNotIn("一幅落日",str(self.att.companion.foreground(linked=True)))
+
+    def test_lead_excludes_child_private_and_unapproved_turns(self):
+        self.learn()
+        for text,main in [("想画一只鹿",False),("这是私密想法",True),("Oura 数据",True),
+                          ("不要记这次的打算",True)]:
+            self.cloud.act("ask",dict(text=text,primary=main))
+            self.wait()
+            self.assertNotIn("halo_dialogue",str(self.client.call_args.args[1]))
+        self.setting("learning",False)
+        self.cloud.act("ask",dict(text="想画水彩",primary=True))
+        self.wait()
+        self.assertFalse(self.att.view()["leads"])
+
+    def test_thirteenth_assessment_can_contact_and_unread_still_blocks(self):
+        self.choice="wait"
+        for _ in range(12):self.advance(48*60+1)
+        self.choice="talk"
+        self.advance(48*60+1)
+        self.assertEqual(len(self.calls),13)
+        self.assertTrue(self.att.view()["inbox"])
+        self.activity.return_value={"kind":"work","idle":10}
+        self.advance(150)
+        self.assertEqual(len(self.calls),13)
+
+    def test_due_goal_preempts_later_general_schedule(self):
+        self.goal()
+        self.choice="wait"
+        self.advance(181)
+        self.assertNotIn("画完海报",str(self.calls[0]))
+        self.advance(1020)
+        self.assertIn("画完海报",str(self.calls[1]))
+
+    def voice_scenario(self,message="海报的线稿画得怎样了？",muted=False,private=False):
+        s=self.h.sound
+        output=[]
+        s.voice.clips={"preview":b"x"}
+        s.voice.mandarin=True
+        s.voice.reply=lambda text:text.encode()
+        s.current.update(device_id="sim-speaker",volume=3,reference=55,calibrated_at=self.now)
+        s.profiles[s.profile]=s.current.copy()
+        def render(device,wav,reference,gain,stop,started):
+            started()
+            output.append((device,wav.decode(),gain()))
+            return "completed"
+        s.adapter.play=render
+        if muted:
+            devices=s.adapter.devices()
+            devices[0]["muted"]=True
+            s.adapter.devices=lambda:devices
+        self.setting("voice")
+        self.client.side_effect=lambda key,body,emit:dict(cost_micros=700,text=json.dumps(dict(
+            action="talk",message=message,topic="计划",channel="voice",spoken="海报现在画到哪里了？",
+            next_minutes=30,goal_minutes=6,private=private),ensure_ascii=False))
+        self.advance(1201)
+        if s.worker:s.worker.join(2)
+        self.assertEqual(self.att.view()["inbox"][0]["text"],message)
+        return output
+
+    def test_natural_coaching_voice_uses_pinned_speaker_and_own_schedule(self):
+        import dialogue
+        self.goal()
+        self.assertEqual(self.voice_scenario(),[("sim-speaker","海报现在画到哪里了？",3)])
+        self.assertEqual(next(dialogue.goals(self.h.life._state,self.now))["coaching"]["next"],self.now+360)
+
+    def test_private_topic_is_text_even_when_model_picks_voice(self):
+        self.assertFalse(self.voice_scenario("这件私密的事还想聊聊吗？"))
+
+    def test_model_can_mark_innocent_sounding_topic_private(self):
+        self.assertFalse(self.voice_scenario(private=True))
+        self.learn()
+        self.cloud.act("ask",dict(text="可以，接着说。",primary=True,opener=self.att.view()["inbox"][0]["id"]))
+        self.wait()
+        self.assertIsNone(self.cloud.read_turn)
+        self.assertFalse(self.att.view()["leads"])
+
+    def test_muted_output_is_text_even_when_model_picks_voice(self):
+        self.assertFalse(self.voice_scenario(muted=True))
+
+    def test_work_allows_quiet_text_only(self):
+        self.activity.return_value={"kind":"work","idle":12}
+        self.assertFalse(self.voice_scenario())
 
     def test_winui_plan_cannot_switch_models_or_disclose_secrets(self):
         values=dict(last="",day=0,waiting=False,follow=False,question="",cloud=True)

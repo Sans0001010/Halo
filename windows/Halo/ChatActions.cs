@@ -84,7 +84,10 @@ public sealed partial class MainWindow{
                 Finish(answer.S("reply"));return;
             }else{
                 var data=new Dictionary<string,object>{{"text",q}};
-                if(mode=="gpt")await PrepareContext(c,t,data);
+                if(mode=="gpt"){
+                    data["primary"]=c==primary;
+                    await PrepareContext(c,t,data);
+                }
                 else if(localContext.Length>0)data["context"]=localContext;
                 if(!Active||pending!=t||revision!=rev)return;
                 if(mode=="gpt"&&opener!=null)data["opener"]=opener;
@@ -128,7 +131,10 @@ public sealed partial class MainWindow{
             t.Mode="tool";t.NotApplied=true;
             if(job.B("clarification"))t.ModelContext=response+"（本轮没有执行操作）";
         }
-        else if(t.Mode=="gpt")t.ModelContext=response;
+        else if(t.Mode=="gpt"){
+            t.ModelContext=response;
+            if(current==primary)t.Shared.UnionWith(Shared());
+        }
         else if(t.Mode=="weather")t.ModelContext="天气查询，日期偏移 "+current.Day+" 天。";
         Finish(response!=""?response:job.S("error"),response=="");
         if(!local&&!Demo&&Active&&!voiceOn&&response!=""&&t.Review==null&&

@@ -2,8 +2,10 @@
 import base64
 import json
 import dialogue
+import continuity
 from importlib.util import find_spec
 import secrets
+import sqlite3
 import threading
 import time
 
@@ -253,22 +255,29 @@ class GPTService:
         elif action == "confirm" and set(params) == {"balance", "confirmed"}:
             self.budget.confirm(params["balance"], confirmed=params["confirmed"])
             self.failed = False
-        elif action == "ask" and "text" in params and set(params)<={"text","context","opener","summary"}:
+        elif action == "ask" and "text" in params and set(params)<={"text","context","opener","summary","primary"}:
+            require(type(params.get("primary",False)) is bool)
             h.attention.review = None
             body = gpt_text.payload(params["text"], params.get("context", []),
                                     tools=h.attention.options["tools"],
                                     memory=h.attention.shared(), now=h.life.clock(),agent=True,
                                     continuous=self.view().get("continuous",False),summary=params.get("summary",""),
                                     automatic=h.attention.options["direct_actions"])
-            signals=h.attention.companion.foreground()
+            linked=params.get("primary") and continuity.permitted(h.attention)
+            signals=h.attention.companion.foreground(linked=linked)
             if signals:
-                body["instructions"]+=" halo_context 是已授权的目标与粗略互动统计，仅作参考，不推断情绪，不提统计来源。"
+                body["instructions"]+=" halo_context 中的目标、互动统计和线索只用于理解。习惯可能有误，以用户最新表达为准，不能把线索当成操作授权。"
                 body["input"].insert(0,dict(role="user",content=json.dumps(
                     {"halo_context":signals},ensure_ascii=False,separators=(",",":"))))
             opener=h.attention.companion.follow(params.get("opener"))
+            private=bool(opener and h.attention.companion.opener[3])
+            if linked and not private and continuity.safe(params["text"]):
+                continuity.attach(body)
             if opener:
                 body["input"].insert(-1,dict(role="assistant",content=opener))
             result=self._start(body)
+            if private:
+                self.read_turn=None
             h.attention.companion.activity()
             return result
         else:
@@ -329,15 +338,21 @@ class GPTService:
         if voice:
             client.propose=self.host.attention.options["tools"]
             client.automatic=client.propose and self.host.attention.options["direct_actions"]
-        # Only user-initiated chat and calls may use a selected upgrade.
-        # Automatic decisions and compaction keep their original $0.03 ceiling.
         kind = "voice" if voice else "text"
         model = gpt_text.MODEL if background or compact else state[kind+"_model"]
+        if background and self.host.attention.options["learning"] and state["text_model"]=="gpt-6.2-sol":
+            model=state["text_model"]
         maximum = halo_core.model(kind,model)["reserve"]
         if voice:
             client.model = model
         else:
             gpt_text.configure(payload,model)
+            if background:
+                maximum=gpt_text.RESERVE_MICROS
+                payload["max_output_tokens"]=768
+                # At most 8,000 UTF-8 bytes of input, plus framing, at the
+                # 30-minute write rate. Sol's total stays below the $0.03 hold.
+                require(len(json.dumps(payload,ensure_ascii=False).encode())<=8000,"本次背景资料过长，已跳过。")
         ticket = self.budget.reserve(maximum, "voice" if voice else "text")
         work = dict(_empty(), id=secrets.token_hex(16), busy=True, model=model)
         if background:
@@ -490,6 +505,13 @@ class GPTService:
                         work["local_only"] = True
                 elif not answer:
                     error = "本次未返回可显示的回答。"
+                elif (result.get("lead") and not voice and not tool and not work.get("local_only")
+                      and self.chat is work and epoch==h.epoch and h.active()
+                      and payload.get("text",{}).get("format",{}).get("name")=="halo_dialogue"):
+                    try:
+                        continuity.retain(h.attention,result["lead"],payload["input"][-1]["content"])
+                    except (ValueError,KeyError,TypeError,OSError,sqlite3.Error,OverflowError,AttributeError):
+                        h.attention.companion.last_result="这次未更新成长线索。"
                 if error and work["play_id"] and work["play_id"] == sound.run_id:
                     sound.stop()
                 if work.get("forecast") and not cancel.is_set():

@@ -110,6 +110,10 @@ d.main()
             return actual(op,**fields)
         def respond(key,body,emit):
             q=body["input"][-1]["content"]
+            if q=="这周想把森林插画改成水彩":
+                assert body["text"]["format"]["name"]=="halo_dialogue"
+                return dict(text="水彩很适合画雾气。",cost_micros=410,
+                            lead=dict(note="正在尝试用水彩表现树林",kind="未完话题",replace=0,after_minutes=90))
             if "内部中文摘要" in body.get("instructions",""):
                 assert "tools" not in body and "旧目标松林" in str(body["input"])
                 assert "私人结果不共享" not in str(body["input"])

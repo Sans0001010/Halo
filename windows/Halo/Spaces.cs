@@ -172,7 +172,39 @@ public sealed partial class MainWindow {
         }
         HubStack.Children.Add(Surface(list,Demo?16:8));
     }
+    void LeadPage(){
+        var notes=state.Rows("leads").ToArray();
+        if(notes.Length==0)Add(Sub("还没有留下线索。"));
+        foreach(var item in notes){
+            var card=Column(8);
+            card.Children.Add(Sub(item.S("kind")+(item.B("owner")?" · 已更正":" · 来自对话"),12));
+            var edit=new TextBox{Text=item.S("text"),MaxLength=88,TextWrapping=TextWrapping.Wrap};
+            card.Children.Add(edit);
+            async Task Save(string text){
+                if(await Act("attention","edit_lead",new{id=item.S("id"),version=item.N("version"),text})&&section=="管理线索")Page(section);
+            }
+            var line=Row(6);
+            var save=Btn("更正",async ()=>await Save(edit.Text.Trim()));
+            save.IsEnabled=false;
+            edit.TextChanged+=(_,_)=>save.IsEnabled=!string.IsNullOrWhiteSpace(edit.Text)&&edit.Text.Trim()!=item.S("text");
+            line.Children.Add(save);
+            line.Children.Add(Btn("忘记",async ()=>await Save("")));
+            card.Children.Add(line);Add(card);
+        }
+    }
     void GrowthPage(){
+        var notes=state.Rows("leads").ToList();
+        if(!Demo&&(state["options"].B("learning")||notes.Count>0)){
+            var topics=Column(12);
+            topics.Children.Add(Two(Text("从对话中了解的你",17,true),Btn("管理线索",()=>OpenPage("管理线索"))));
+            if(notes.Count==0)topics.Children.Add(Sub("聊到值得接着关心的事时，会在这里留下简短线索。",14));
+            foreach(var n in notes.Take(5)){
+                var row=Column(4);
+                row.Children.Add(Sub(n.S("kind")+(n.B("owner")?" · 已更正":""),12));
+                row.Children.Add(Text(n.S("text"),15));topics.Children.Add(row);
+            }
+            HubStack.Children.Add(Surface(topics,22));
+        }
         var rhythm=state["rhythm"];var bars=rhythm.Rows("periods").ToList();
         long total=bars.Sum(x=>x.N("turns")), offers=bars.Sum(x=>x.N("offers")), replies=bars.Sum(x=>x.N("replies"));
         var top=bars.OrderByDescending(v=>v.N("turns")).FirstOrDefault();
