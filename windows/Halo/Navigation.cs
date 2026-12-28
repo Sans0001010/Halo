@@ -52,6 +52,7 @@ public sealed partial class MainWindow {
         if(hub!="")Navigate("主管家");else SwitchTo(primary);
     }
     void ResetHub(){
+        StopConnection(true);
         hub=hubVersion="";HubStack.Children.Clear();HubScroll.Visibility=Hide;
         purifier=climate=false;threadFlyout=null;ThreadMenu.Visibility=ReturnMain.Visibility=Hide;
         sleepDay=-1;
@@ -59,6 +60,7 @@ public sealed partial class MainWindow {
     void Navigate(string target,bool focus=true){
         if(!Active||voiceOn||modal!=null)return;
         if(narrow)Shell.IsPaneOpen=false;
+        StopConnection(true);
         hub=target=="主管家"?"":target;
         Dialogue.Visibility=hub==""?Show:Hide;
         HubScroll.Visibility=hub==""?Hide:Show;
@@ -68,7 +70,7 @@ public sealed partial class MainWindow {
             if(focus){Enter(Dialogue,5);InputFocus();}
         }else{
             RefreshHub(true);
-            HubScroll.ChangeView(null,0,null,true);Enter(HubStack,8);
+            HubScroll.ChangeView(null,0,null,true);Enter(HubStack,8);LoadDeviceStatus();
         }
     }
     void UpdateNav(){

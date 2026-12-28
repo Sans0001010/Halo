@@ -5,7 +5,7 @@ import subprocess
 
 def open_window(demo=False, *, reminders=False, panel=""):
     base = Path(__file__).resolve().parents[1]
-    binary = base/"release"/"HaloNest"/"Halo.exe"
+    binary = base/"release"/"HaloConnect"/"Halo.exe"
     if not binary.is_file():
         binary = base/"windows"/"Halo"/"bin"/"Release"/"net8.0-windows10.0.22621.0"/"win-x64"/"Halo.exe"
     if not binary.is_file():

@@ -17,7 +17,7 @@ public sealed partial class MainWindow{
     async void OpenPage(string name){
         if(!Active||modal!=null)return;
         if(narrow)Shell.IsPaneOpen=false;
-        options=Column(10);options.MinWidth=260;
+        StopView();options=Column(10);options.MinWidth=260;
         errorLine=Sub("");errorLine.Visibility=Hide;
         var wrapper=Column();wrapper.Children.Add(errorLine);
         wrapper.Children.Add(new ScrollViewer{Content=options,MaxHeight=Math.Clamp(Root.ActualHeight-244,130,530),HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});

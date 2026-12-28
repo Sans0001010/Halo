@@ -77,7 +77,7 @@ public sealed partial class MainWindow {
     int sleepDay=-1;
     static string Duration(long minutes)=>$"{minutes/60} 小时 {minutes%60} 分";
     void SleepPage(){
-        var nights=Demo?state.Rows("nights").ToArray():Array.Empty<JsonNode>();
+        var nights=(Demo?state:sleepResult).Rows("nights").ToArray();
         int index=sleepDay>=0&&sleepDay<nights.Length?sleepDay:nights.Length-1;
         var night=index>=0?nights[index]:null;
         var hero=new Grid{Height=196,CornerRadius=new(18),Background=Wash(0x252d51,0x878bc6)};
@@ -89,13 +89,14 @@ public sealed partial class MainWindow {
                 new GradientStop{Color=Color.FromArgb(0,32,39,69),Offset=1}}}});
         var title=Column(10);title.VerticalAlignment=VerticalAlignment.Center;title.Margin=new(22,0,24,0);
         var ring=state["device_labels"].S("sleep");
-        title.Children.Add(White(night==null?(ring==""?"睡眠记录":ring):night.S("day")+"   ·   示例数据",14));
-        title.Children.Add(White(night==null?"尚未连接设备":Duration(night.N("minutes")),25,true));
+        title.Children.Add(White(night==null?(ring==""?"睡眠记录":ring):night.S("day")+(Demo?"   ·   示例数据":"   ·   Oura"),14));
+        title.Children.Add(White(night==null?(hasRing?"已连接 Oura":"尚未连接设备"):Duration(night.N("minutes")),25,true));
         if(night!=null)title.Children.Add(White(night.S("start")+"  —  "+night.S("end"),16));
         hero.Children.Add(title);HubStack.Children.Add(hero);
+        DeviceActions(true);
         if(night!=null){
             var bars=Column(16);
-            bars.Children.Add(Two(Text("最近 7 晚",16,true),Sub("平均 "+Duration((long)nights.Average(x=>x.N("minutes"))),13)));
+            bars.Children.Add(Two(Text("近 7 天 · "+nights.Length+" 晚",16,true),Sub("平均 "+Duration((long)nights.Average(x=>x.N("minutes"))),13)));
             var band=Across();band.ColumnSpacing=2;
             for(int i=0;i<nights.Length;i++){
                 int day=i;var n=nights[i];var column=Column(8);var mins=n.N("minutes");
@@ -112,6 +113,7 @@ public sealed partial class MainWindow {
             }
             bars.Children.Add(band);HubStack.Children.Add(Surface(bars));
         }
+        if(!Demo)return;
         var sources=Column(0);
         sources.Children.Add(Detail("\uE916",ring==""?"智能戒指":ring,"接入范围","Oura 的 daily 授权还涵盖活动和准备度。Halo 计划只提取主睡眠起止时间与时长，近 7 晚仅在本机显示。当前没有访问账户。"));
         if(ring=="")sources.Children.Add(Detail("\uE95D","手表与手环","健康数据","拟通过手机或设备接口同步主睡眠。不读取心率、定位或其他健康记录，当前未连接。"));
@@ -125,19 +127,29 @@ public sealed partial class MainWindow {
         var image=new Grid{Height=164,CornerRadius=new(12),Background=slot=="A"?Wash(0x30354a,0x505c74):Wash(0x243435,0x48615d)};
         var center=Column(12);center.VerticalAlignment=VerticalAlignment.Center;center.HorizontalAlignment=HorizontalAlignment.Center;
         center.Children.Add(new FontIcon{Glyph=example?"\uE714":"\uE72E",FontSize=24,Foreground=Paint(0xf5f6fb)});
-        center.Children.Add(White(Demo?(example?"模拟通道 · "+cam.S("status"):"已暂停"):"尚未接入",13));
-        image.Children.Add(center);stack.Children.Add(image);
+        center.Children.Add(White(Demo?(example?"模拟通道 · "+cam.S("status"):"已暂停"):slot=="A"&&hasCamera?"查看画面":"尚未接入",13));
+        if(slot=="A"&&streaming&&frame!=null){
+            monitor=new Image{Source=frame,Stretch=Stretch.Uniform};image.Children.Add(monitor);
+        }else image.Children.Add(center);
+        stack.Children.Add(image);
         var label=name.Split(" · ",2,StringSplitOptions.TrimEntries);
         var caption=Column(4);
         caption.Children.Add(Text(label[0],16,true));
         caption.Children.Add(Sub(Demo?"摄像头 "+slot:label.Length==2?label[1]:"待核对型号",13));
         caption.Margin=new(6,3,6,6);stack.Children.Add(caption);
         var button=Btn("",()=>{if(Demo){OpenPage(name+"观察");return;}
+            if(slot=="A"){
+                if(previewOn)StopView();
+                else if(hasCamera)_=DeviceRun("preview");
+                else _=ConnectDevice(false);
+                return;
+            }
+            StopView();
             var reason=label.Length==2?"还需核对设备的本地取流权限。":"请先核对机身型号和本地视频接口。";
             DeviceScope(name,reason+"\n\n仅计划在你打开画面时读取这一路本地视频。离开页面就断开，关闭音频，不录像，不上传给 GPT。当前没有连接。");});
         button.Style=(Style)Root.Resources["Bare"];button.Padding=new(0);button.Content=stack;
         button.HorizontalAlignment=button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
-        AutomationProperties.SetName(button,name+"摄像头 "+slot+(Demo?" · 模拟观察":" · 查看接入范围"));
+        AutomationProperties.SetName(button,name+"摄像头 "+slot+(Demo?" · 模拟观察":slot=="A"?(previewOn?" · 停止预览":hasCamera?" · 查看画面":" · 连接"):" · 查看接入范围"));
         return Surface(button,9);
     }
     async void DeviceScope(string title,string message){
@@ -146,10 +158,11 @@ public sealed partial class MainWindow {
         try{await modal.ShowAsync();}finally{modal=null;}
     }
     void HousePage(){
-        HubStack.Children.Add(Two(Text("摄像头",17,true),Sub(Demo?"模拟通道":"0 台已连接",13)));
+        HubStack.Children.Add(Two(Text("摄像头",17,true),Sub(Demo?"模拟通道":streaming?"1 台预览中":hasCamera?"已配置 1 台":"0 台已连接",13)));
         var first=state["device_labels"].S("first");var second=state["device_labels"].S("second");
         HubStack.Children.Add(Pair(CameraTile("A",Demo?"卧室":first!=""?first:"摄像头 1"),
                                     CameraTile("B",Demo?"电脑房":second!=""?second:"摄像头 2")));
+        DeviceActions(false);
         HubStack.Children.Add(Text("家居设备",17,true));
         var list=Column(1);
         if(Demo){

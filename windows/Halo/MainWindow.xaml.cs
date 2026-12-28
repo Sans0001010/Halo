@@ -131,10 +131,12 @@ public sealed partial class MainWindow : Window {
             if(reminderSignal?.WaitOne(0)==true)OpenInbox();
         }),null,-1,false);
         Activated+=(_,e)=>{
-            if(e.WindowActivationState==WindowActivationState.Deactivated && voiceOn) EndCall();
+            if(e.WindowActivationState==WindowActivationState.Deactivated){
+                if(voiceOn)EndCall();StopView();
+            }
         };
         Closed+=(_,_)=>{
-            ended=true;activation?.Unregister(null);timer.Stop();toastTimer.Stop();Cut();
+            StopConnection(true);ended=true;activation?.Unregister(null);timer.Stop();toastTimer.Stop();Cut();
             if(voiceOn) { try{Core.Invoke(new{op="desktop",area="playback",action="stop",data=new{},id=Guid.NewGuid().ToString("N"),epoch=state.S("epoch")});}catch{} }
         };
         Root.Loaded+=async (_,_)=>{
@@ -223,6 +225,9 @@ public sealed partial class MainWindow : Window {
         var old=state;state=d;
         if(d.B("locked")){Protect(d.B("guest")?"访客模式":"隐私模式");return;}
         if(d.S("epoch")=="")throw new InvalidOperationException("主机状态异常。");
+        if(!locked&&d.S("epoch")!=old.S("epoch")&&hub!=""){
+            StopConnection(true);RefreshHub(true);LoadDeviceStatus();
+        }
         bool first=locked;locked=false;Guard.Visibility=Hide;Dialogue.Visibility=hub==""?Show:Hide;
         if(voiceOn && (old.B("cloud")!=Cloud || !d.B("voice_ready")&&Cloud&&!d.B("busy")))EndCall();
         var sharing=Shared();

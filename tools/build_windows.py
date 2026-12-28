@@ -50,8 +50,8 @@ def build():
     shutil.copyfile(icon,output/"Halo.ico")
     if (output/"halo_core.dll").read_bytes()!=dll.read_bytes():
         raise RuntimeError("Unexpected WinUI Rust bridge")
-    fluent=base/"release"/"HaloNest"
-    if fluent.exists(): fluent=fluent.with_name("HaloNest-"+label)
+    fluent=base/"release"/"HaloConnect"
+    if fluent.exists(): fluent=fluent.with_name("HaloConnect-"+label)
     shutil.copytree(output,fluent)
     print("Windows client ready",fluent/"Halo.exe")
 

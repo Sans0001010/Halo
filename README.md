@@ -11,9 +11,9 @@ Halo 0.6 是一个本地开发版。[Windows 桌面应用](docs/windows-native.m
 
 ## 从对话开始
 
-配置好本机运行环境后，双击 `Start.cmd` 或 `release\HaloNest\Halo.exe`。要先体验应用内提醒，可用 `Demo.cmd` 打开独立无声版，在对话里输入「十秒后提醒我喝水」。无需模型或云账户。
+配置好本机运行环境后，双击 `Start.cmd` 或 `release\HaloConnect\Halo.exe`。要先体验应用内提醒，可用 `Demo.cmd` 打开独立无声版，在对话里输入「十秒后提醒我喝水」。无需模型或云账户。
 
-- 侧栏保留主管家、睡眠、家、成长和设置。点主管家标题可以打开子会话。睡眠与家居的真实设备仍需单独授权并完成对接。
+- 侧栏保留主管家、睡眠、家、成长和设置。点主管家标题可以打开子会话。个人版可在机主单独授权后[连接 Oura 和 TP-LINK](docs/connections.md)。
 - 个人版启用 GPT 后，每次对话先交给 GPT 理解。输入「明天下午三点提醒我去拿快递」「每隔两个小时提醒我起来活动一下」或「记住我喜欢早上散步」。提醒卡片可直接完成、稍后或选择「今天别催」。[主动提醒与记忆](docs/attention.md)说明了追问、过期、记忆分享和遗忘规则。
 - 打开「设置 → 主动提醒与记忆」，管理联系偏好。在「设置 → 提醒记录」查看投递情况。个人版可授权 Windows 静音通知和电脑使用状态。允许判断电脑状态后，还可开启语音提醒和日间问候。这四项默认关闭。仅在已试听并保存的音箱档上外放。另行开启「由 GPT 决定时机与话题」后，可在关窗时判断是否发起问候。
 - 输入框留空时点「语音通话」，开始后，Halo 在前台听你说话。回答过程中可以直接插话，切到后台会结束。音箱未就绪时只显示字幕。已委托的日常事项可以在通话中办完，须核准的操作会结束收音并回到窗口核对。
@@ -56,7 +56,7 @@ python -m venv .venv
 - [普通话语音](docs/speech-models.md) 使用 MeloTTS 和 SenseVoiceSmall。需要 NumPy、SciPy 和 ONNX Runtime。手动授权后可进行最长 8 秒的前台输入，原始音频不写入 Halo 数据库。短句可能误识别，转写需要核对。紧急停止使用按钮。
 - 电脑端可选 [Qwen3-0.6B](https://modelscope.cn/models/Qwen/Qwen3-0.6B) 和 PyTorch CPU。普通对话最多参考最近三轮问答，输出不执行操作。模型放在项目相邻的 `Halo-Models/qwen` 目录。`python tools/text_files.py` 默认只检查本地文件，明确需要获取公开数据后才使用 `--fetch-missing`，下载需要 requests 和约 1.52 GB 存储空间。
 - [十四个生活模块](docs/life.md) 支持单独暂停。私人记录和设置由当前 Windows 账户的 DPAPI 保护。数据保存在 `%LOCALAPPDATA%\Halo`。不应提交数据库、证书、音视频、真实账户或授权链接。
-- [起床观察和相机](docs/senses.md) 使用模拟事件与合成画面。真实健康账户、家庭摄像头、对外发信和生产更新未接入。[开放平台](docs/platform.md) 演练插件权限、预算和回滚。
+- [起床观察和相机](docs/senses.md) 使用模拟事件与合成画面。个人版只读接入与观察演练相互隔离，真实睡眠和画面不会触发晨报、GPT 请求或外发。[开放平台](docs/platform.md) 演练插件权限、预算和回滚。
 - [隔离测试](tests) 使用临时数据库与模拟设备。安装对应测试依赖后运行 `python -B -X utf8 -m unittest discover -s tests -v`。旧网页的兼容性测试需要 Playwright 和本机 Chrome、Edge 或 Chromium。运行原生应用无需浏览器。模型缺失时部分用例会跳过。`python -B -X utf8 tools/soak.py` 加速回放合成的一天。
 
 ## 许可证

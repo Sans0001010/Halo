@@ -84,7 +84,35 @@ public sealed partial class MainWindow{
             Assert(primary==current&&children.Count==0&&Heading.Text=="主管家","single primary");
             Entry.Text="保留草稿";Navigate("睡眠");await Shot("sleep");
             Assert(Entry.Text=="保留草稿"&&!state.Rows("nights").Any()&&Dialogue.Visibility==Hide,"sleep without access");
-            Navigate("家");await Shot("house");Navigate("主管家");
+            async Task Linked(){
+                for(int i=0;i<120&&connector!=null;i++)await Task.Delay(60);
+                Assert(connector==null&&linkNote=="","device bridge complete "+linkNote);
+            }
+            await Linked();
+            var scope=ConnectDevice(true);await Task.Delay(450);
+            Assert(modal!=null&&!modal.IsPrimaryButtonEnabled,"Oura user must authorize");
+            await Shot("connect-oura",modal!.Content as UIElement);
+            modal.Hide();await scope;
+            await DeviceRun("connect_oura",client:"example",secret:"dummy");
+            Assert(hasRing&&sleepResult.Rows("nights").Count()==7,"authorized sleep in isolated window "+linkNote);
+            Navigate("成长");Assert(sleepResult==null,"no sleep data in growth");
+            Navigate("睡眠");await Linked();
+            Assert(hasRing&&sleepResult.Rows("nights").Count()==7,"authorized sync on open");
+            await DeviceRun("forget_oura");Assert(!hasRing&&sleepResult==null,"ring disconnected");
+            Navigate("家");await Linked();await Shot("house");
+            var cameraScope=ConnectDevice(false);await Task.Delay(430);
+            Assert(modal!=null&&!modal.IsPrimaryButtonEnabled,"camera needs separate approval");
+            await Shot("connect-camera",modal!.Content as UIElement);
+            modal.Hide();await cameraScope;
+            var watching=DeviceRun("connect_camera",new{ip="10.0.0.50",user="demo",password="test-only"});
+            for(int i=0;i<100&&!streaming;i++)await Task.Delay(65);
+            Assert(hasCamera&&streaming&&monitor?.Source!=null,"synthetic stream rendered "+linkNote);
+            await Shot("private-preview");
+            Navigate("主管家");await watching.WaitAsync(TimeSpan.FromSeconds(4));
+            Assert(connector==null&&!streaming&&monitor==null&&frame==null,"exit clears stream");
+            Navigate("家");await Linked();Assert(hasCamera,"saved camera reopens idle");
+            await DeviceRun("forget_camera");Assert(!hasCamera,"camera disconnected");
+            Navigate("主管家");
             Assert(Entry.Text=="保留草稿"&&primary==current,"main draft survives navigation");Entry.Text="";
             await TypeTest("今天上海天气怎么样？想出去走走","weather");
             Assert(current.Turns.Last().Card!=null,"weather card");

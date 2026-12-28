@@ -1,12 +1,12 @@
 # Halo Windows 应用
 
-双击 `Start.cmd` 或 `release\HaloNest\Halo.exe`。回车发送，Shift + Enter 换行。Ctrl + B 切换侧栏，Esc 返回对话。关窗后本机主机继续在托盘运行。双击托盘图标再次打开。`Stop.cmd` 停止个人主机，`Demo.cmd` 和 `StopDemo.cmd` 管理独立的无声版。
+双击 `Start.cmd` 或 `release\HaloConnect\Halo.exe`。回车发送，Shift + Enter 换行。Ctrl + B 切换侧栏，Esc 返回对话。关窗后本机主机继续在托盘运行。双击托盘图标再次打开。`Stop.cmd` 停止个人主机，`Demo.cmd` 和 `StopDemo.cmd` 管理独立的无声版。
 
 ## 主管家与侧栏
 
 - 启动后进入唯一的主管家会话。点击上方「主管家」旁的箭头，打开或新建子会话。右键点击一轮普通 GPT 问答可将这一轮复制到独立子会话。该操作不重新发送问题，也不会复制待核准事项、查询结果或执行权限。子会话共享机主已授权的长期记忆和目标，问答上下文和草稿分别维护。新提醒和主动问候交给主管家。
-- 「睡眠」展示接入范围。无声版用七晚合成数据测试 Oura 格式、按日期切换和平均时长。个人版还未连接账户。Oura 的 [daily 授权](https://cloud.ouraring.com/docs/authentication) 还涉及活动和准备度。睡眠适配器只保留主睡眠起止时间、关联日期和时长，未实现 OAuth 登录或后台同步。
-- 「家」为两台摄像头分别显示状态。点击查看拟接入范围。未授权时不探测、不读取视频。净化器及空调目前只在无声版提供本机模拟开关。
+- 「睡眠」展示接入范围。无声版用七晚合成数据测试 Oura 格式、按日期切换和平均时长。个人版通过 Oura 官方授权连接，详见[设备连接说明](connections.md)。Oura 的 [daily 授权](https://cloud.ouraring.com/docs/authentication) 还涉及活动和准备度。睡眠适配器只保留主睡眠起止时间、关联日期和时长，只在睡眠页面同步。
+- 「家」为两台摄像头分别显示状态。第一路可接入 TP-LINK 局域网子码流，第二路尚未开放。未授权时不探测、不读取视频。净化器及空调目前只在无声版提供本机模拟开关。
 - 「成长」显示近 14 天互动统计、已保存的偏好和正在跟进的目标。时段观察至少需要三天在该时段有互动，且轮数有明确的最高值。仅统计启用主动判断期间的互动，不根据电脑开机时间推断睡眠。
 - 待办仍能通过对话、输入框旁的加号和托盘提醒入口管理。原来的生活模块与手记演练保留在无声版，个人版不再显示这两个入口。已存资料不受影响。
 
@@ -31,7 +31,7 @@ cargo test --locked --release --manifest-path crates/halo-core/Cargo.toml
 python -B -X utf8 tools/test_fluent.py
 ```
 
-`tools/build_windows.py` 检测项目内 `build/toolchain-halo` 或当前进程的 Cargo。构建输出在 `release\HaloNest`。需要保留该目录的全部文件以及项目主机和运行环境。目录已存在时，构建器改用带时间标记的新目录。托盘和启动脚本优先打开固定目录。兼容启动入口为 `HaloApp.py`。个人版和演示版共用该目录下的 Rust 动态库。更新时请在退出客户端并停止两个主机后保留旧目录，把新目录命名为 HaloNest。
+`tools/build_windows.py` 检测项目内 `build/toolchain-halo` 或当前进程的 Cargo。构建输出在 `release\HaloConnect`。需要保留该目录的全部文件以及项目主机和运行环境。目录已存在时，构建器改用带时间标记的新目录。托盘和启动脚本优先打开固定目录。兼容启动入口为 `HaloApp.py`。个人版和演示版共用该目录下的 Rust 动态库。更新时请在退出客户端并停止两个主机后保留旧目录，把新目录命名为 HaloConnect。
 
 `tools/test_fluent.py` 需要 Cargo 命令可用，并且已完成前述依赖恢复。测试复制 Rust 源码到临时目录，只给测试构建替换回环端口、凭据根目录和录音输入。Windows 原生窗口与本机主机真实运行，模拟模型、天气、前台切换、麦克风及音箱，截图和结果保存在 `evidence/chat/fluent-日期-时间`。个人版会验证两次插话、挂断、模拟失焦、回执和延迟试听。无声版会触发合成晨报并检查无麦克风访问。真实录音、回声环境及网络延迟需要另行验证。`tests/test_host.py`、`tests/test_morning.py` 覆盖 A01、A02、A04、A06。可在空闲的演示端口设置 `MORNING_TEST_TRAY=1` 运行 `tests/test_lifecycle.py` 检查托盘重启、备份与恢复。
 

@@ -39,6 +39,24 @@ def run():
     dest=base/"evidence"/"chat"/datetime.now().strftime("fluent-%Y%m%d-%H%M%S")
     dest.mkdir(parents=True,exist_ok=False)
     print(dest,flush=True)
+    # Use the production private-pipe protocol against in-process synthetic sources only.
+    (dest/"fixture.py").write_text(f"import sys\nsys.path.insert(0,{str(base)!r})\n"+"""
+import time,base64
+from pathlib import Path
+import device_links as d, sleep_summary
+from datetime import date
+d.owner=lambda epoch:d.Store(Path(__file__).parent/"proof.db")
+d.oura_link.connect=lambda user,secret: {"token":"fake"}
+d.oura_link.nights=lambda account,save:sleep_summary.example_week(date.today().isoformat())
+def frames(profile,ready,output):
+    d.camera_url(profile)
+    ready()
+    for i in range(90):
+        output(width=64,height=36,pixels=base64.b64encode(bytes([140,75+i,60,255])*64*36).decode())
+        time.sleep(.1)
+d.preview=frames
+d.main()
+""",encoding="utf8")
     with ExitStack() as stack:
         temp=Path(stack.enter_context(tempfile.TemporaryDirectory(dir=base/"build")))
         server=Server(port=0)
