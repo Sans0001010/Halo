@@ -28,28 +28,11 @@ public sealed partial class MainWindow {
         AutomationProperties.SetName(b,tip); ToolTipService.SetToolTip(b,tip);return b;
     }
     void SwitchTo(Conversation next){
-        if(!Active||pending!=null||submitting)return;
+        if(!Active||pending!=null||submitting||voiceOn)return;
         current.Draft=Entry.Text;
-        if(current.Draft.Trim()!=""&&!threads.Contains(current))threads.Insert(0,current);
         current=next;Entry.Text=next.Draft;Entry.SelectionStart=Entry.Text.Length;
-        if(narrow)Shell.IsPaneOpen=false;
-        Search.Text=""; Search.Visibility=Hide;Render();InputFocus();Enter(History.Visibility==Show?History:Welcome);if(Welcome.Visibility==Show)Breathe();
-    }
-    void ListThreads(){
-        Threads.Children.Clear();
-        string filter=Search.Text.Trim();
-        foreach(var t in threads){
-            if(filter!=""&&!t.Draft.Contains(filter,StringComparison.OrdinalIgnoreCase)&&
-                !t.Turns.Any(x=>(x.Query+x.Reply).Contains(filter,StringComparison.OrdinalIgnoreCase)))continue;
-            var b=new Button{Style=(Style)Root.Resources["Nav"],HorizontalContentAlignment=HorizontalAlignment.Stretch};
-            var r=Two(Text(t.Title,13),Sub(t.Stamp.ToString("HH:mm")));
-            var title=(TextBlock)r.Children[0];title.TextWrapping=TextWrapping.NoWrap;title.TextTrimming=TextTrimming.CharacterEllipsis;
-            b.Content=r;b.Click+=(_,_)=>SwitchTo(t);
-            if(current==t)b.Background=BrushOf("SubtleFillColorSecondaryBrush");
-            Threads.Children.Add(b);
-        }
-        if(Threads.Children.Count==0&&filter!="")Threads.Children.Add(Sub("    没有匹配的对话"));
-        Recents.Visibility=Threads.Children.Count==0?Hide:Show;
+        Navigate("主管家",false);Render();InputFocus();
+        Enter(History.Visibility==Show?History:Welcome);if(Welcome.Visibility==Show)Breathe();
     }
     static Grid Two(UIElement left, UIElement right){
         var row=new Grid{ColumnSpacing=10};row.ColumnDefinitions.Add(new());row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
@@ -57,15 +40,14 @@ public sealed partial class MainWindow {
     }
     void Append(Turn t){
         current.Turns.Add(t);current.Stamp=DateTime.Now;
-        threads.Remove(current);threads.Insert(0,current);
         Render(true);
     }
     void Tail()=>DispatcherQueue.TryEnqueue(()=>{History.UpdateLayout();History.ChangeView(null,History.ScrollableHeight,null,true);});
     void Render(bool animate=false){
         bool empty=current.Turns.Count==0;
-        Heading.Text=empty?"":current.Title;Welcome.Visibility=empty?Show:Hide;
+        Heading.Text=current==primary?"主管家":ChildTitle(current);UpdateNav();Welcome.Visibility=empty?Show:Hide;
         History.Visibility=empty?Hide:Show;Lower.Height=empty?new GridLength(1,GridUnitType.Star):new GridLength(0);
-        Feed.Children.Clear(); ListThreads();
+        Feed.Children.Clear();
         foreach(var t in current.Turns)Feed.Children.Add(Message(t));
         if(!empty){if(animate)Enter(Feed.Children.Last());Tail();}
         Controls();
@@ -119,6 +101,12 @@ public sealed partial class MainWindow {
             }));
             if(t==current.Turns.LastOrDefault()&&t.Mode is "gpt" or "model")
                 ops.Children.Add(Icon("\uE72C","重新生成",async ()=>{if(Entry.Text==""&&!submitting&&pending==null)await Submit(t);}));
+        }
+        if(t.Query!=""&&!t.Error&&current==primary&&t.ModelContext!=""&&t.Review==null&&t.Mode=="gpt"){
+            var more=new MenuFlyout();
+            var fork=new MenuFlyoutItem{Text="从这里创建子会话",Icon=new FontIcon{Glyph="\uE8C8"}};
+            fork.Click+=(_,_)=>CreateChild(t);
+            more.Items.Add(fork);panel.ContextFlyout=more;
         }
         response.Children.Add(ops);return panel;
     }

@@ -25,6 +25,7 @@ fn dispatch(v: &Value) -> Result<Value, &'static str> {
         Some("quote") => receipt::quote(v),
         Some("barge") => duplex::evaluate(v),
         Some("habits") => companion::habits(v),
+        Some("rhythm") => companion::rhythm(v),
         Some("learn") => companion::learn(v),
         Some("consider") => companion::consider(v),
         Some("validate") => companion::validate(v),

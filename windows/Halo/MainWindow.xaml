@@ -26,24 +26,27 @@
         <Button Click="ToggleSide" Margin="10,0,0,0" Style="{StaticResource Bare}" ToolTipService.ToolTip="切换侧栏" AutomationProperties.Name="切换侧栏">
             <FontIcon Glyph="&#xE700;" FontSize="16"/>
         </Button>
-        <SplitView x:Name="Shell" Grid.Row="1" OpenPaneLength="234" DisplayMode="Inline" IsPaneOpen="True" PaneBackground="Transparent">
+        <SplitView x:Name="Shell" Grid.Row="1" OpenPaneLength="202" DisplayMode="Inline" IsPaneOpen="True" PaneBackground="Transparent">
             <SplitView.Pane>
                 <Grid Margin="10,10,10,12">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <StackPanel Spacing="3">
-                        <Button x:Name="NewChat" Style="{StaticResource Nav}" Click="NewClick" AutomationProperties.Name="新对话" ToolTipService.ToolTip="新对话  Ctrl+N">
-                            <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE70F;" FontSize="17"/><TextBlock Text="新对话"/></StackPanel>
+                    <ScrollViewer Grid.RowSpan="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="4">
+                        <Button x:Name="PrimaryNav" Click="NavigateClick" Style="{StaticResource Nav}" AutomationProperties.Name="主管家" Tag="主管家" MinHeight="44">
+                            <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE8BD;" FontSize="17"/><TextBlock Text="主管家" VerticalAlignment="Center"/></StackPanel>
                         </Button>
-                        <Button Click="SearchClick" Style="{StaticResource Nav}" AutomationProperties.Name="搜索对话">
-                            <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE721;" FontSize="17"/><TextBlock Text="搜索对话"/></StackPanel>
+                        <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="12,10,12,10"/>
+                        <Button x:Name="SleepNav" Click="NavigateClick" Style="{StaticResource Nav}" AutomationProperties.Name="睡眠" Tag="睡眠" MinHeight="44">
+                            <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE708;" FontSize="17"/><TextBlock Text="睡眠" VerticalAlignment="Center"/></StackPanel>
                         </Button>
-                        <TextBox x:Name="Search" Visibility="Collapsed" PlaceholderText="搜索当前窗口" Margin="5" TextChanged="Filter" CornerRadius="7"/>
-                        <Button Style="{StaticResource Nav}" Click="TasksClick" AutomationProperties.Name="待办">
-                            <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE9D5;" FontSize="17"/><TextBlock Text="待办"/><TextBlock x:Name="Count" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
+                        <Button x:Name="HomeNav" Click="NavigateClick" Style="{StaticResource Nav}" AutomationProperties.Name="家" Tag="家" MinHeight="44">
+                            <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE80F;" FontSize="17"/><TextBlock Text="家" VerticalAlignment="Center"/></StackPanel>
                         </Button>
-                        <TextBlock x:Name="Recents" Text="最近对话" FontSize="12" Margin="12,22,0,6" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed"/>
+                        <Button x:Name="GrowthNav" Click="NavigateClick" Style="{StaticResource Nav}" AutomationProperties.Name="成长" Tag="成长" MinHeight="44">
+                            <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE9D9;" FontSize="17"/><TextBlock Text="成长" VerticalAlignment="Center"/></StackPanel>
+                        </Button>
                     </StackPanel>
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Threads" Spacing="2"/></ScrollViewer>
+                    </ScrollViewer>
                     <Button Grid.Row="2" Style="{StaticResource Nav}" Click="SettingsClick" AutomationProperties.Name="设置">
                         <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE713;" FontSize="17"/><TextBlock Text="设置"/></StackPanel>
                     </Button>
@@ -54,7 +57,19 @@
                     <Grid.RowDefinitions><RowDefinition Height="56"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <Grid Margin="18,0,13,0" ColumnSpacing="6">
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBlock x:Name="Heading" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <Grid HorizontalAlignment="Left" ColumnSpacing="4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                            <Button x:Name="ReturnMain" Style="{StaticResource Bare}" Visibility="Collapsed" AutomationProperties.Name="返回主管家" ToolTipService.ToolTip="返回主管家" Click="ReturnClick">
+                                <FontIcon Glyph="&#xE72B;" FontSize="15"/>
+                            </Button>
+                            <Button x:Name="ThreadMenu" Grid.Column="1" Style="{StaticResource Bare}" Click="ThreadsClick" AutomationProperties.Name="管理子会话" ToolTipService.ToolTip="子会话" Padding="8,6" HorizontalContentAlignment="Stretch">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="Heading" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <FontIcon Glyph="&#xE70D;" Grid.Column="1" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                </Grid>
+                            </Button>
+                        </Grid>
                         <Button x:Name="StopAudio" Grid.Column="1" Visibility="Collapsed" Click="StopSound" Content="停止播放" CornerRadius="14"/>
                         <Button x:Name="Inbox" Grid.Column="2" Click="ViewInbox" Style="{StaticResource Bare}" AutomationProperties.Name="查看提醒" Visibility="Collapsed"><FontIcon Glyph="&#xEA8F;" FontSize="17"/></Button>
                         <Button Grid.Column="3" Click="PrivacyClick" Style="{StaticResource Bare}" ToolTipService.ToolTip="隐私模式" AutomationProperties.Name="隐私模式"><FontIcon Glyph="&#xE72E;" FontSize="16"/></Button>
@@ -116,6 +131,9 @@
                             </Border>
                         </Grid>
                     </Grid>
+                    <ScrollViewer Grid.Row="1" Grid.RowSpan="2" x:Name="HubScroll" MaxWidth="782" Visibility="Collapsed" HorizontalContentAlignment="Stretch" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="HubStack" Spacing="20" Padding="24,3,24,36"/>
+                    </ScrollViewer>
                     <StackPanel x:Name="Guard" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">
                         <TextBlock x:Name="GuardText" Text="正在连接本机 Halo…" TextWrapping="Wrap" HorizontalAlignment="Center"/>
                         <Button x:Name="Unlock" Visibility="Collapsed" Content="返回对话" Click="UnlockClick" HorizontalAlignment="Center"/>

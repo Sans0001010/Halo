@@ -23,11 +23,12 @@ public sealed partial class MainWindow : Window {
     static readonly string[] Panels={"attention","gpt","listen","today","controls","memory","life","call"};
     static readonly Dictionary<string,EventWaitHandle> panelSignals=new();
     void OpenPanel(string id){
+        if(id=="life"){Navigate("成长");return;}
         if(id=="call"){_=CallDialog();return;}
         OpenPage(id switch{
             "attention"=>"主动提醒与记忆", "gpt"=>Demo?"演示中心":"GPT 与语音",
-            "listen" or "controls"=>"声音与手机", "today"=>"待办", "memory"=>"私人时间线",
-            "life"=>"生活与成长", _=>"设置"});
+            "listen" or "controls"=>"声音与手机", "today"=>"待办", "memory"=>"记忆",
+            _=>"设置"});
     }
     static bool WantsPair=>Environment.GetCommandLineArgs().Contains("--pair");
     static readonly string Channel=@"Local\Halo.Duplex.3"+(Demo?".demo":"");
@@ -58,8 +59,10 @@ public sealed partial class MainWindow : Window {
     readonly SemaphoreSlim gate=new(1,1);
     JsonNode state=new JsonObject();
     bool locked=true, ended, polling, submitting, composing, narrow;
-    Conversation current=new();
-    List<Conversation> threads=new();
+    Conversation primary=new();
+    Conversation current;
+    readonly List<Conversation> children=new();
+    IEnumerable<Conversation> Sessions=>children.Prepend(primary);
     Turn? pending;
     ContentDialog? modal;
     Action? updateModal;
@@ -82,6 +85,7 @@ public sealed partial class MainWindow : Window {
         return new SolidColorBrush(Windows.UI.Color.FromArgb((byte)(color>>24),(byte)(color>>16),(byte)(color>>8),(byte)color));
     }
     public MainWindow(){
+        current=primary;
         InitializeComponent();
         ExtendsContentIntoTitleBar=true;
         SetTitleBar(Drag);
@@ -95,9 +99,10 @@ public sealed partial class MainWindow : Window {
         OrbitLogo(Brand,24); OrbitLogo(Orbit,66);
         Root.ActualThemeChanged+=(_,_)=>DispatcherQueue.TryEnqueue(()=>{
             OrbitLogo(Brand,24); OrbitLogo(Orbit,66);
-            if(Active)Render();
+            if(Active){Render();RefreshHub(true);}
             if(narrow)Shell.PaneBackground=BrushOf("ApplicationPageBackgroundThemeBrush");
         });
+        Body.SizeChanged+=(_,e)=>HubStack.Width=Math.Min(782,e.NewSize.Width);
         Root.SizeChanged+=(_,e)=>{
             bool small=e.NewSize.Width<850;
             if(small!=narrow){
@@ -111,10 +116,10 @@ public sealed partial class MainWindow : Window {
         Entry.TextCompositionStarted+=(_,_)=>composing=true;
         Entry.TextCompositionEnded+=(_,_)=>composing=false;
         Root.PreviewKeyDown+=(_,e)=>{
-            if(modal!=null||!Down(VirtualKey.Control))return;
-            if(e.Key==VirtualKey.N){NewClick(this,e);e.Handled=true;}
+            if(modal!=null)return;
+            if(e.Key==VirtualKey.Escape&&hub!=""){Navigate("主管家");e.Handled=true;return;}
+            if(!Down(VirtualKey.Control))return;
             if(e.Key==VirtualKey.B){ToggleSide(this,e);e.Handled=true;}
-            if(e.Key==VirtualKey.K){SearchClick(this,e);e.Handled=true;}
         };
         toastTimer.Tick+=(_,_)=>{Notice.IsOpen=false;toastTimer.Stop();};
         timer.Tick+=async (_,_)=>await Poll();
@@ -206,9 +211,9 @@ public sealed partial class MainWindow : Window {
     void Protect(string reason){
         if(!locked){
             if(voiceOn)EndCall();
-            modal?.Hide();revision++;pending=null;current=new();threads.Clear();
-            Entry.Text="";Search.Text="";Search.Visibility=Hide;Feed.Children.Clear();Threads.Children.Clear();
-            Notice.IsOpen=false;Heading.Text=Count.Text="";Recents.Visibility=Hide;
+            modal?.Hide();threadFlyout?.Hide();revision++;pending=null;current=primary=new();children.Clear();
+            Entry.Text="";Feed.Children.Clear();stream=null;visibleIds.Clear();
+            Notice.IsOpen=false;Heading.Text="";ResetHub();
             Inbox.Visibility=Hide;StopAudio.Visibility=Hide;
         }
         locked=true;Dialogue.Visibility=Hide;Guard.Visibility=Show;GuardText.Text=reason;
@@ -218,13 +223,13 @@ public sealed partial class MainWindow : Window {
         var old=state;state=d;
         if(d.B("locked")){Protect(d.B("guest")?"访客模式":"隐私模式");return;}
         if(d.S("epoch")=="")throw new InvalidOperationException("主机状态异常。");
-        bool first=locked;locked=false;Guard.Visibility=Hide;Dialogue.Visibility=Show;
+        bool first=locked;locked=false;Guard.Visibility=Hide;Dialogue.Visibility=hub==""?Show:Hide;
         if(voiceOn && (old.B("cloud")!=Cloud || !d.B("voice_ready")&&Cloud&&!d.B("busy")))EndCall();
         var sharing=Shared();
-        foreach(var t in threads.SelectMany(t=>t.Turns))
+        foreach(var t in Sessions.SelectMany(t=>t.Turns))
             if(t.ModelContext!=""&&!t.Shared.IsSubsetOf(sharing)){t.Mode="revoked";t.ModelContext="";t.Review=null;}
         Engine.Text=Demo?"无声演示":Cloud?"GPT":"连接 GPT";
-        int n=d.Rows("tasks").Count();Count.Text=n>0?n.ToString():"";
+        RefreshHub(first);
         StopAudio.Visibility=Playing?Show:Hide;
         if(first){Render();Enter(Welcome,12);Breathe();InputFocus();}
         Collect();SyncInbox();updateModal?.Invoke();Controls();
@@ -241,16 +246,8 @@ public sealed partial class MainWindow : Window {
     }
     HashSet<string> Shared()=>state["options"].B("tools")?state.Rows("shared").Select(m=>m.ToString()).ToHashSet():new();
     static bool Down(VirtualKey key)=>(InputKeyboardSource.GetKeyStateForCurrentThread(key)&CoreVirtualKeyStates.Down)!=0;
-    void InputFocus(){if(Active&&modal==null)Entry.Focus(FocusState.Programmatic);}
+    void InputFocus(){if(Active&&modal==null&&hub=="")Entry.Focus(FocusState.Programmatic);}
     void ToggleSide(object sender,RoutedEventArgs e)=>Shell.IsPaneOpen=!Shell.IsPaneOpen;
-    void NewClick(object sender,RoutedEventArgs e)=>SwitchTo(new());
-    void SearchClick(object sender,RoutedEventArgs e){
-        if(!Active)return;
-        Shell.IsPaneOpen=true;
-        if(Search.Visibility==Show && Search.FocusState!=FocusState.Unfocused){Search.Text="";Search.Visibility=Hide;return;}
-        Search.Visibility=Show;Search.Focus(FocusState.Programmatic);Enter(Search,4);
-    }
-    void Filter(object s,TextChangedEventArgs e){if(Threads!=null)ListThreads();}
     void EntryChanged(object s,TextChangedEventArgs e){if(Hint!=null)Hint.Visibility=Entry.Text.Length==0?Show:Hide;if(Send!=null)Controls();}
     void EntryKey(object s,KeyRoutedEventArgs e){
         if(e.Key!=VirtualKey.Enter||composing||Down(VirtualKey.Shift))return;

@@ -7,8 +7,7 @@ public sealed partial class MainWindow{
     [DllImport("user32")]static extern nint GetForegroundWindow();
     nint Hwnd=>WinRT.Interop.WindowNative.GetWindowHandle(this);
     void ViewInbox(object s,RoutedEventArgs e){
-        var t=threads.FirstOrDefault(c=>c.Turns.Any(x=>visibleIds.Contains(x.Prompt.S("id"))));
-        if(t!=null)SwitchTo(t);
+        if(Active&&visibleIds.Count>0)SwitchTo(primary);
     }
     bool marking;
     void SyncInbox(){
@@ -17,12 +16,14 @@ public sealed partial class MainWindow{
         var ids=inbox.Select(r=>r.S("id")).ToHashSet();
         bool stale=visibleIds.Except(ids).Any();visibleIds=ids;
         foreach(var row in inbox){
-            if(!threads.Any(c=>c.Turns.Any(x=>x.Prompt.S("id")==row.S("id"))))
-                Append(new Turn("","prompt"){Prompt=row,Reply=row.S("text")});
+            if(!primary.Turns.Any(x=>x.Prompt.S("id")==row.S("id"))){
+                var prompt=new Turn("","prompt"){Prompt=row,Reply=row.S("text")};
+                if(current==primary)Append(prompt);else primary.Turns.Add(prompt);
+            }
         }
         if(stale)Render();
         Inbox.Visibility=inbox.Any(r=>!r.B("seen"))?Show:Hide;
-        if(marking||Hwnd!=GetForegroundWindow())return;
+        if(marking||hub!=""||current!=primary||Hwnd!=GetForegroundWindow())return;
         for(int i=0;i<current.Turns.Count&&i<Feed.Children.Count;i++){
             string id=current.Turns[i].Prompt.S("id");
             if(!inbox.Any(r=>r.S("id")==id&&!r.B("seen")))continue;
@@ -38,7 +39,7 @@ public sealed partial class MainWindow{
     }
     async Task Submit(Turn? retry=null){
         string q=retry?.Query??Entry.Text.Trim();
-        if(q==""||!Active||pending!=null||submitting)return;
+        if(q==""||!Active||hub!=""||pending!=null||submitting)return;
         submitting=true;Controls();
         long rev=revision;bool cloud=Cloud;var c=current;
         try{

@@ -496,7 +496,14 @@ class Attention(OwnerActions):
                 reason = "当前已设为忙碌，普通提醒稍后再检查。"
             elif opt["smart"] and opt["checkins"] and opt["enabled"] and not self._busy(now) and self.companion.last_result:
                 reason=self.companion.last_result
-            return dict(options=opt,situation=state,reason=reason,speaker=self._speaker(audio),
+            rhythm=None
+            if self.companion.allowed():
+                import halo_core
+                try:
+                    rhythm=halo_core.call("rhythm",now=int(now),history=a.get("habits",{}))
+                except ValueError:
+                    pass  # unavailable measurements must not prevent private-mode controls
+            return dict(options=opt,situation=state,reason=reason,speaker=self._speaker(audio),rhythm=rhythm,
                         log=deepcopy(a["log"][:10]),memories=deepcopy(a["memories"][::-1]),
                         inbox=inbox, supports=True)
 

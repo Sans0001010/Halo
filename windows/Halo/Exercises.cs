@@ -37,7 +37,7 @@ public sealed partial class MainWindow{
         Add(Sub("仅使用合成数据，不操作真实设备。",13));
         switch(name){
             case "演示中心":
-                foreach(var item in new[]{"晨报演练","起床与情境","卧室观察","电脑房观察","技能与扩展","模拟预算","更新与核准"})
+                foreach(var item in new[]{"生活与成长","私人时间线","晨报演练","起床与情境","卧室观察","电脑房观察","技能与扩展","模拟预算","更新与核准"})
                     Link("\uE768",item);
                 break;
             case "晨报演练":

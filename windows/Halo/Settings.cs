@@ -29,11 +29,12 @@ public sealed partial class MainWindow{
     void Add(UIElement item)=>options!.Children.Add(item);
     void Page(string name){
         if(modal==null||!Active||name=="")return;
+        if(!Demo&&(name is "生活与成长" or "私人时间线"))return;
         section=name;updateModal=null;options!.Children.Clear();errorLine!.Visibility=Hide;
         var title=Row(8);
         if(name!="设置"){
             var parent=name switch{
-                "生活与成长" or "私人时间线" or "提醒记录" or "费用明细"=>"更多工具",
+                "生活与成长" or "私人时间线"=>"演示中心",
                 "晨报演练" or "起床与情境" or "卧室观察" or "电脑房观察" or "技能与扩展" or "模拟预算" or "更新与核准"=>"演示中心",
                 "手机配对" or "音色与音量上限"=>"声音与手机",
                 "记忆"=>"主动提醒与记忆", _=>"设置"
@@ -49,7 +50,9 @@ public sealed partial class MainWindow{
                 if(!Demo)Link("\uE9CA","天气与位置");
                 Link("\uE767","声音与手机");
                 Link("\uE72E","权限与隐私");
-                Link("\uE712","更多工具");break;
+                Add(Sub("记录",13));
+                Link("\uE823","提醒记录");
+                if(!Demo)Link("\uE8A5","费用明细");break;
             case "GPT 与语音":ModelPage();break;
             case "待办":TasksPage();break;
             case "声音与手机":AudioPage();break;
@@ -84,13 +87,8 @@ public sealed partial class MainWindow{
                 Link("\uE72E","开启隐私模式",async ()=>await Act("senses","privacy",new{enabled=true}));
                 Link("\uE716","进入访客模式",async ()=>await Act("senses","guest",new{enabled=true}));
                 Link("\uE8EA","手机配对");break;
-            case "更多工具":
-                Link("\uE81C","生活与成长");
-                Link("\uE81C","私人时间线");
-                Link("\uE823","提醒记录");
-                if(!Demo)Link("\uE8A5","费用明细");break;
-            case "生活与成长":Library();break;
-            case "私人时间线":Timeline();break;
+            case "生活与成长" when Demo:Library();break;
+            case "私人时间线" when Demo:Timeline();break;
             case "提醒记录":ReminderLog();break;
             case "费用明细":Billing();break;
             case "手机配对":Pairing();break;
@@ -137,7 +135,13 @@ public sealed partial class MainWindow{
                 if(!Cloud){Page("GPT 与语音");return;}
                 if(Entry.Text.Trim()!=""){Toast("聊天框里有草稿，请先保留草稿。");return;}
                 Entry.Text="帮我安排待办，"+input.Text.Trim();
-                modal?.Hide();await Submit();return;
+                modal?.Hide();
+                if(hub!=""){
+                    for(int i=0;i<30&&modal!=null;i++)await Task.Delay(30);
+                    if(!Active||modal!=null)return;
+                    Navigate("主管家");
+                }
+                await Submit();return;
             }
             try{
                 var res=await Request("attention","say",new{text=input.Text.Contains("提醒我")?input.Text:"提醒我"+input.Text});

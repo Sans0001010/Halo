@@ -256,6 +256,7 @@ fn snapshot(d: &Value) -> Result<Value, &'static str> {
         "busy":g["busy"], "assessing":g["assessing"], "chat":g["chat"],
         "writer":{"answer":w["answer"],"error":w["error"],"available":w["available"],"busy":w["busy"],"generation":w["generation"],"interrupted":w["interrupted"]},
         "options":a["options"],"inbox":a["inbox"],"shared":memories,
+        "device_labels":d["device_labels"],"rhythm":a["rhythm"],"nights":if demo(){d["demo_nights"].clone()}else{Value::Null},
         "library":{"records":life["records"],"modules":life["modules"],"virtual":life["virtual"]},
         "pair":d["pairing"],"demo":demo(),
         "sim":if demo(){json!({"morning":d["morning"],"senses":d["senses"],"platform":d["platform"]})}else{Value::Null},

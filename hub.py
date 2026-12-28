@@ -27,6 +27,18 @@ def spoken_answer(answer):
 class Workspace:
     def setup(self, folder):
         self.life = Life(folder, demo=self.demo)
+        self.device_labels={}
+        # Optional display names are owner-local only. They cannot configure a transport or grant.
+        labels=folder/"device-labels.dat"
+        if not self.demo and labels.is_file() and not labels.is_symlink() and labels.stat().st_size <= 4096:
+            from storage import protect
+            import json
+            try:
+                values=json.loads(protect(labels.read_bytes(),read=True))
+                self.device_labels={k:v for k,v in values.items() if k in ("sleep","first","second")
+                                    and isinstance(v,str) and v.isprintable() and 0<len(v)<=32}
+            except (ValueError,AttributeError,OSError):
+                pass
         self.senses = Senses(folder)
         self.platform = Platform(folder)
         self.recognizer = LocalInput()
@@ -78,6 +90,12 @@ class Workspace:
             return
         if role == 'desktop':
             self.desktop_seen = time.monotonic()
+            if not (self.demo or self.guest or self.privacy):
+                view["device_labels"]=self.device_labels.copy()
+            if self.demo and not (self.guest or self.privacy):
+                from datetime import date
+                from sleep_summary import example_week
+                view["demo_nights"]=example_week(date.today().isoformat())
             view.update(attention={} if self.guest or self.privacy else self.attention.view(view["audio"]),
                         gpt={} if self.guest or self.privacy else self.cloud.view(),
                         writer={} if self.guest or self.privacy else dict(self.writer.view(),interrupted=self.cloud.interrupted_local),

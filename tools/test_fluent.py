@@ -50,6 +50,7 @@ def run():
         began=time.monotonic()
         host.life.clock=lambda:base_clock+(time.monotonic()-began)
         host.attention.started=host.attention.last_input=host.life.clock()
+        host.device_labels={"first":"示例相机 1 · Camera 01","second":"示例相机 2","sleep":"示例智能戒指"}
         host.cloud.budget.save_key("sk-fake")
         host.cloud.budget.use_provider()
         host.cloud.has_ws=True

@@ -113,6 +113,31 @@ pub fn habits(v: &Value) -> Result<Value, &'static str> {
     Ok(json!({"时段":PERIODS[p],"过去14天":h.summary()}))
 }
 
+// Desktop-only aggregation. Never include days, raw turns or topics in the display snapshot.
+pub fn rhythm(v: &Value) -> Result<Value, &'static str> {
+    let (day, _, _) = moment(stamp(v))?;
+    let h = History::read(v, day)?;
+    let days = h
+        .slots
+        .iter()
+        .filter(|x| x.turns > 0)
+        .map(|x| x.day)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    let summary = h.summary();
+    let periods: Vec<_> = PERIODS
+        .iter()
+        .map(|&name| {
+            let v = &summary[name];
+            json!({"name":name,"turns":v["对话次数"].as_u64().unwrap_or(0),
+            "offers":v["问候"].as_u64().unwrap_or(0),"replies":v["接话"].as_u64().unwrap_or(0),
+            "days":h.slots.iter().filter(|x|x.turns>0 && PERIODS[x.period]==name).map(|x|x.day)
+                          .collect::<std::collections::BTreeSet<_>>().len()})
+        })
+        .collect();
+    Ok(json!({"days":days,"periods":periods}))
+}
+
 pub fn learn(v: &Value) -> Result<Value, &'static str> {
     let now = stamp(v);
     let (day, p, _) = moment(now)?;
@@ -302,6 +327,22 @@ mod tests {
             v[key] = val;
             assert!(consider(&v).unwrap().is_null())
         }
+    }
+    #[test]
+    fn rhythm_uses_distinct_days_and_excludes_old_samples() {
+        let now = 1_801_000_000;
+        let day = moment(now).unwrap().0;
+        let mut h = History::default();
+        h.slot(day - 14, 4).turns = 88;
+        h.slot(day - 13, 4).turns = 2;
+        h.slot(day, 1).turns = 4;
+        h.slot(day, 4).turns = 9;
+        h.topics.push((day, "灵感".into()));
+        let r = rhythm(&json!({"now":now,"history":h})).unwrap();
+        assert_eq!(r["periods"][4]["turns"], 11);
+        assert_eq!(r["periods"][4]["days"], 2);
+        assert_eq!(r["days"], 2);
+        assert!(!r.to_string().contains("灵感"));
     }
     #[test]
     fn learning_keeps_only_counts_and_coarse_topics() {

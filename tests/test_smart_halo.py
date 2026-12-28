@@ -62,6 +62,23 @@ class IntelligentContact(unittest.TestCase):
         with self.h.lock:self.att.tick()
         self.wait()
 
+    def test_growth_is_aggregate_and_owner_only(self):
+        self.att.companion.activity()
+        self.h.device_labels={"sleep":"sample ring","first":"sample camera"}
+        view=self.h.snapshot("desktop")
+        rhythm=view["attention"]["rhythm"]
+        self.assertEqual(sum(p["turns"] for p in rhythm["periods"]),1)
+        self.assertEqual(set(rhythm),{"days","periods"})
+        self.assertNotIn("demo_nights",view)
+        self.assertEqual(view["device_labels"],self.h.device_labels)
+        self.assertNotIn("device_labels",self.h.snapshot("phone"))
+        self.setting("context",False)
+        self.assertIsNone(self.att.view()["rhythm"])
+        self.h.hide()
+        protected=self.h.snapshot("desktop")
+        self.assertNotIn("rhythm",protected["attention"])
+        self.assertNotIn("device_labels",protected)
+
     def test_gpt_chooses_topic_without_personal_text_then_learns_feedback(self):
         self.att.act("say",{"text":"记住我喜欢速写"})
         self.att.act("say",{"text":"记住我最喜欢番茄"})

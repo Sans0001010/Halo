@@ -33,6 +33,7 @@ public sealed partial class MainWindow{
     }
     async Task CallDialog(){
         if(!Active||modal!=null||pending!=null||voiceOn)return;
+        if(hub!="")Navigate("主管家");
         if(Demo){await SilentCall();return;}
         if(!Cloud){OpenPage("GPT 与语音");return;}
         bool cloud=Cloud;string route=RouteKey();
