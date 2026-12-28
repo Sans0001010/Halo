@@ -104,6 +104,8 @@ def run(req,db,output=emit):
     action=req["action"]
     records=db.load()
     def status(**more):
+        if records.get("oura"):
+            more.setdefault("mode",records["oura"].get("mode","sleep"))
         output(oura=bool(records.get("oura")),camera=bool(records.get("camera")),**more)
     if action=="status":
         return status()
@@ -113,16 +115,28 @@ def run(req,db,output=emit):
         records.pop(action.split("_")[1],None)
         db.save(records)
         return status()
-    if action in ("connect_oura","sleep"):
+    if action in ("connect_oura","reconnect_oura","sleep"):
         def save(grant):
             records["oura"]=grant
             db.save(records)
-        if action=="connect_oura":
-            check(not records.get("oura"),"请先断开已有连接。")
-            save(oura_link.connect(req["client"],req["secret"]))
+        if action in ("connect_oura","reconnect_oura"):
+            mode=req.get("mode","sleep")
+            if action=="reconnect_oura":
+                old=records.get("oura")
+                check(old and req.get("confirmed") is True,"请确认重新授权。")
+                client,secret=old["client"],old["secret"]
+            else:
+                check(not records.get("oura"),"请先断开已有连接。")
+                client,secret=req["client"],req["secret"]
+            # A cancelled re-authorization must not erase the previous connection.
+            grant=oura_link.connect(client,secret,mode)
+            save(grant)
         check(records.get("oura"),"请先连接 Oura。")
         try:
-            return status(nights=oura_link.nights(records["oura"],save))
+            account=records["oura"]
+            if account.get("mode","sleep")=="sleep":
+                return status(nights=oura_link.nights(account,save),mode="sleep")
+            return status(mode=account["mode"],**oura_link.health(account,save))
         except LinkError as exc:
             return status(error=str(exc))
     if action in ("connect_camera","preview"):

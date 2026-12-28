@@ -90,10 +90,9 @@ public sealed partial class MainWindow {
         var title=Column(10);title.VerticalAlignment=VerticalAlignment.Center;title.Margin=new(22,0,24,0);
         var ring=state["device_labels"].S("sleep");
         title.Children.Add(White(night==null?(ring==""?"睡眠记录":ring):night.S("day")+(Demo?"   ·   示例数据":"   ·   Oura"),14));
-        title.Children.Add(White(night==null?(hasRing?"已连接 Oura":"尚未连接设备"):Duration(night.N("minutes")),25,true));
+        title.Children.Add(White(night==null?(hasRing?"暂无主睡眠记录":"尚未连接设备"):Duration(night.N("minutes")),25,true));
         if(night!=null)title.Children.Add(White(night.S("start")+"  —  "+night.S("end"),16));
         hero.Children.Add(title);HubStack.Children.Add(hero);
-        DeviceActions(true);
         if(night!=null){
             var bars=Column(16);
             bars.Children.Add(Two(Text("近 7 天 · "+nights.Length+" 晚",16,true),Sub("平均 "+Duration((long)nights.Average(x=>x.N("minutes"))),13)));
@@ -113,11 +112,7 @@ public sealed partial class MainWindow {
             }
             bars.Children.Add(band);HubStack.Children.Add(Surface(bars));
         }
-        if(!Demo)return;
-        var sources=Column(0);
-        sources.Children.Add(Detail("\uE916",ring==""?"智能戒指":ring,"接入范围","Oura 的 daily 授权还涵盖活动和准备度。Halo 计划只提取主睡眠起止时间与时长，近 7 晚仅在本机显示。当前没有访问账户。"));
-        if(ring=="")sources.Children.Add(Detail("\uE95D","手表与手环","健康数据","拟通过手机或设备接口同步主睡眠。不读取心率、定位或其他健康记录，当前未连接。"));
-        HubStack.Children.Add(Surface(sources,7));
+        if(!Demo&&night==null)HubStack.Children.Add(Sub(HealthMissing("sleep","daily"),14));
     }
     bool purifier,climate;
     Border CameraTile(string slot,string name){

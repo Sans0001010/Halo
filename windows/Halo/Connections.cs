@@ -15,7 +15,7 @@ public sealed partial class MainWindow {
     Process? connector;
     bool hasRing,hasCamera,previewOn,streaming;
     JsonNode? sleepResult;
-    string deviceAction="",linkNote="";
+    string deviceAction="",linkNote="",healthMode="full",healthTab="概览";
     WriteableBitmap? frame;
     Image? monitor;
     long connectionId;
@@ -31,17 +31,17 @@ public sealed partial class MainWindow {
     void StopConnection(bool clear=false){
         connectionId++;var worker=connector;connector=null;deviceAction="";linkNote="";
         BlankVideo();Terminate(worker);
-        if(clear){sleepResult=null;hasRing=hasCamera=false;sleepDay=-1;}
+        if(clear){healthMode="full";healthTab="概览";sleepResult=null;hasRing=hasCamera=false;sleepDay=-1;}
     }
     void StopView(){
         if(!previewOn)return;
         StopConnection();if(Active&&hub=="家")RefreshHub(true);
     }
     async void LoadDeviceStatus(){
-        if(Demo||!Active||hub is not ("家" or "睡眠")||connector!=null)return;
+        if(Demo||!Active||hub is not ("家" or "健康")||connector!=null)return;
         var currentId=connectionId+1;
         await DeviceRun("status");
-        if(Active&&currentId==connectionId&&hub=="睡眠"&&hasRing&&linkNote=="")
+        if(Active&&currentId==connectionId&&hub=="健康"&&hasRing&&linkNote=="")
             await DeviceRun("sleep");
     }
     void Frame(JsonNode data){
@@ -56,10 +56,10 @@ public sealed partial class MainWindow {
         if(!streaming){streaming=true;RefreshHub(true);}
         if(monitor!=null&&monitor.Source!=frame)monitor.Source=frame;
     }
-    async Task DeviceRun(string action,object? profile=null,string client="",string secret=""){
-        if(Demo||!Active||connector!=null||hub is not ("家" or "睡眠"))return;
+    async Task DeviceRun(string action,object? profile=null,string client="",string secret="",string mode="sleep"){
+        if(Demo||!Active||connector!=null||hub is not ("家" or "健康"))return;
         var camera=action is "connect_camera" or "preview";
-        if(camera&&hub!="家")return;
+        if(action!="status"&&hub!=((camera||action=="forget_camera")?"家":"健康"))return;
         var epoch=state.S("epoch");long id=++connectionId;
         bool Live()=>id==connectionId&&Active&&state.S("epoch")==epoch;
         var file=System.IO.Path.Combine(Core.Project,"device_links.py");
@@ -73,8 +73,8 @@ public sealed partial class MainWindow {
         }};
         try{
             if(!System.IO.File.Exists(file))throw new InvalidOperationException();
-            string packet=Seal(JsonSerializer.Serialize(new{epoch,action,client,secret,profile,approved=action!="status",
-                confirmed=action is "forget_oura" or "forget_camera"}));
+            string packet=Seal(JsonSerializer.Serialize(new{epoch,action,client,secret,profile,mode,approved=action!="status",
+                confirmed=action is "forget_oura" or "forget_camera" or "reconnect_oura"}));
             secret=client="";profile=null;
             connector=proc;deviceAction=action;previewOn=camera;linkNote="";
             RefreshHub(true);
@@ -83,7 +83,7 @@ public sealed partial class MainWindow {
             _=proc.StandardError.BaseStream.CopyToAsync(Stream.Null);
             await proc.StandardInput.WriteLineAsync(packet);await proc.StandardInput.FlushAsync();
             while(Live()){
-                int timeout=action=="connect_oura"?360:camera?(streaming?8:21):action=="sleep"?70:12;
+                int timeout=action is "connect_oura" or "reconnect_oura"?395:camera?(streaming?8:21):action=="sleep"?70:12;
                 var line=await proc.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(timeout));
                 if(!Live())return;
                 if(string.IsNullOrEmpty(line)||line.Length>1300000)throw new InvalidDataException();
@@ -91,12 +91,17 @@ public sealed partial class MainWindow {
                 if(data["pixels"]!=null){Frame(data);continue;}
                 if(data["oura"]!=null){
                     hasRing=data.B("oura");hasCamera=data.B("camera");
-                    if(!hasRing)sleepResult=null;
+                    if(data.S("mode") is "health" or "full" or "sleep")healthMode=data.S("mode");
+                    if(!hasRing){sleepResult=null;healthMode="full";healthTab="概览";}
                 }
-                if(data.S("error")!=""){linkNote=data.S("error");return;}
+                if(data.S("error")!=""){
+                    if(data["oura"]!=null&&(action is "connect_oura" or "reconnect_oura"))sleepResult=null;
+                    linkNote=data.S("error");return;
+                }
                 if(data["nights"]!=null){
                     sleepResult=data;sleepDay=-1;
-                    if(!data.Rows("nights").Any())linkNote="最近七天没有主睡眠记录。请打开 Oura App 同步后再试。";
+                    if(action is "connect_oura" or "reconnect_oura")healthTab="概览";
+                    if(healthMode=="sleep"&&!data.Rows("nights").Any())linkNote="最近七天没有主睡眠记录。请打开 Oura App 同步后再试。";
                 }
                 if(data.B("stream")&&camera)continue;
                 if(action=="forget_oura")linkNote="已清除本机授权。若要撤销云端授权，请在 Oura 账户中移除 Halo。";
@@ -116,7 +121,7 @@ public sealed partial class MainWindow {
         if(!Active||Demo||connector!=null||modal!=null)return;
         string what=ring?"Oura":"TP-LINK";
         var box=modal=new ContentDialog{Title="断开 "+what+"？",XamlRoot=Root.XamlRoot,RequestedTheme=Root.ActualTheme,
-            Content=Text(ring?"清除本机保存的 Oura 应用凭据、令牌和本窗口睡眠摘要。Oura 账户中的历史数据不受影响。":
+            Content=Text(ring?"清除本机保存的 Oura 应用凭据、令牌和本窗口健康摘要。Oura 账户中的历史数据不受影响。":
             "清除本机保存的这台摄像机地址、账号和密码。设备和录像不受影响。"),
             PrimaryButtonText="确认断开",CloseButtonText="取消"};
         ContentDialogResult result;
@@ -124,39 +129,54 @@ public sealed partial class MainWindow {
         if(Active&&result==ContentDialogResult.Primary)await DeviceRun(ring?"forget_oura":"forget_camera");
     }
     static TextBox DeviceField(string hint,int max=256)=>new(){PlaceholderText=hint,MaxLength=max,IsSpellCheckEnabled=false};
-    async Task ConnectDevice(bool ring){
-        if(!Active||Demo||modal!=null||connector!=null||hub!=(ring?"睡眠":"家"))return;
+    async Task ConnectDevice(bool ring,bool reauth=false){
+        if(!Active||Demo||modal!=null||connector!=null||hub!=(ring?"健康":"家"))return;
         var items=Column(12);
+        var choice=new ComboBox{HorizontalAlignment=HorizontalAlignment.Stretch,ItemsSource=new[]{
+            "完整健康 · 11 项权限","健康指标与戒指 · 8 项权限","仅睡眠 · Daily"}};
+        choice.SelectedIndex=healthMode=="sleep"?2:healthMode=="health"?1:0;
+        AutomationProperties.SetName(choice,"读取范围");
+        string Mode()=>choice.SelectedIndex==0?"full":choice.SelectedIndex==1?"health":"sleep";
         var who=DeviceField(ring?"Client ID":"摄像机本地账号",ring?256:128);
         var ip=DeviceField("摄像机 IPv4 地址",15);
         var pass=new PasswordBox{PlaceholderText=ring?"Client Secret":"摄像机本地密码",MaxLength=ring?512:128,PasswordRevealMode=PasswordRevealMode.Hidden};
         foreach(var x in new[]{ip,who})AutomationProperties.SetName(x,x.PlaceholderText);
         AutomationProperties.SetName(pass,pass.PlaceholderText);
         if(ring){
-            items.Children.Add(Text("授权后，每次打开睡眠页会向 Oura 同步近七晚睡眠。daily 权限还涵盖活动和准备度。睡眠记录可能含心率等附加字段，Halo 只显示日期、起止时间和时长。"));
-            items.Children.Add(Btn("打开 Oura 应用管理",()=>{
-                try{Process.Start(new ProcessStartInfo(PortalUrl){UseShellExecute=true});}
-                catch{Toast("请在浏览器打开 Oura 开发者页面。");}
-            }));
-            items.Children.Add(Sub("仅勾选 Daily，回调地址填写"));
-            var uri=Text(CallbackUrl);uri.IsTextSelectionEnabled=true;items.Children.Add(uri);
+            items.Children.Add(choice);
+            var summary=Text("",14);items.Children.Add(summary);
+            void Scope(){
+                summary.Text=Mode()=="sleep"?"近七晚睡眠。Daily 也涵盖活动和准备度。":
+                    "近七天睡眠、准备度、活动、心率、压力、血氧、心血管年龄、有氧能力、运动、放松练习和戒指配置。"+
+                    (Mode()=="full"?"另含标签数量、个人资料和掩码邮箱。":"");
+            }
+            choice.SelectionChanged+=(_,_)=>Scope();Scope();
+            if(!reauth){
+                items.Children.Add(Btn("打开 Oura 应用管理",()=>{
+                    try{Process.Start(new ProcessStartInfo(PortalUrl){UseShellExecute=true});}
+                    catch{Toast("请在浏览器打开 Oura 开发者页面。");}
+                }));
+                items.Children.Add(Sub("应用回调地址"));
+                var uri=Text(CallbackUrl);uri.IsTextSelectionEnabled=true;items.Children.Add(uri);
+            }
         }else{
             items.Children.Add(Text("仅预览你指定的 TP-LINK 局域网视频子码流。RTSP 传输未加密，请仅在可信家庭网络使用。切走即停止，无音频，不录像。"));
             items.Children.Add(ip);
         }
-        items.Children.Add(who);items.Children.Add(pass);
-        items.Children.Add(Sub(ring?"使用应用凭据，不填 Oura 登录密码。凭据和令牌由 Windows 加密保存在本机。睡眠详情不落盘，不发给 GPT。":
+        if(!reauth){items.Children.Add(who);items.Children.Add(pass);}
+        items.Children.Add(Sub(ring?"凭据由 Windows 加密保存在本机。仅打开健康页时同步，数据不落盘、不发给 GPT。":
             "成功预览后由 Windows 加密保存这台设备的地址和凭据。使用设备密码，不填云账户或 Wi-Fi 密码。画面不发给 GPT。",13));
-        var box=modal=new ContentDialog{Title=ring?"连接 Oura":"连接 TP-LINK",XamlRoot=Root.XamlRoot,RequestedTheme=Root.ActualTheme,
+        var box=modal=new ContentDialog{Title=reauth?"重新授权 Oura":ring?"连接 Oura":"连接 TP-LINK",XamlRoot=Root.XamlRoot,RequestedTheme=Root.ActualTheme,
             Content=new ScrollViewer{Content=items,MaxHeight=Math.Clamp(Root.ActualHeight-205,150,510),HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled},
             PrimaryButtonText=ring?"继续到 Oura 授权":"授权并预览",CloseButtonText="取消",IsPrimaryButtonEnabled=false};
-        void Check()=>box.IsPrimaryButtonEnabled=who.Text.Trim()!=""&&pass.Password!=""&&(ring||ip.Text.Trim()!="");
+        void Check()=>box.IsPrimaryButtonEnabled=reauth||who.Text.Trim()!=""&&pass.Password!=""&&(ring||ip.Text.Trim()!="");
+        Check();
         who.TextChanged+=(_,_)=>Check();ip.TextChanged+=(_,_)=>Check();pass.PasswordChanged+=(_,_)=>Check();
         ContentDialogResult result;
         try{result=await box.ShowAsync();}finally{modal=null;}
         var password=pass.Password;pass.Password="";
-        if(result!=ContentDialogResult.Primary||!Active||hub!=(ring?"睡眠":"家"))return;
-        if(ring)await DeviceRun("connect_oura",client:who.Text.Trim(),secret:password.Trim());
+        if(result!=ContentDialogResult.Primary||!Active||hub!=(ring?"健康":"家"))return;
+        if(ring)await DeviceRun(reauth?"reconnect_oura":"connect_oura",client:who.Text.Trim(),secret:password.Trim(),mode:Mode());
         else await DeviceRun("connect_camera",new{ip=ip.Text.Trim(),user=who.Text.Trim(),password});
     }
     void DeviceActions(bool ring){
@@ -165,13 +185,27 @@ public sealed partial class MainWindow {
         if(linkNote!="")column.Children.Add(Text(linkNote));
         if(deviceAction!=""&&deviceAction!="status"){
             string note=previewOn?(streaming?"正在预览 · 无音频":"正在连接摄像机…"):
-                deviceAction=="connect_oura"?"请在浏览器完成授权…":"正在处理…";
+                deviceAction is "connect_oura" or "reconnect_oura"?"请在浏览器授权，随后自动同步…":"正在处理…";
             column.Children.Add(Two(Text(note),Btn(previewOn?"停止预览":"取消",()=>{StopConnection();RefreshHub(true);})));
         }else if(deviceAction=="status"){
             column.Children.Add(Sub("正在读取本机连接状态…",13));
         }else if(ring?hasRing:hasCamera){
-            var view=Btn(ring?"同步睡眠":"查看画面",async()=>await DeviceRun(ring?"sleep":"preview"),true);
-            column.Children.Add(Two(view,Btn("断开连接",async()=>await ForgetConnection(ring))));
+            if(ring){
+                var actions=Row(4);
+                actions.Children.Add(Icon("\uE72C","同步健康",async()=>await DeviceRun("sleep")));
+                var more=Icon("\uE712","管理 Oura 连接",()=>{});
+                var menu=new MenuFlyout();
+                var again=new MenuFlyoutItem{Text="重新授权"};
+                again.Click+=async(_,_)=>{if(hub=="健康"&&hasRing)await ConnectDevice(true,true);};
+                var forget=new MenuFlyoutItem{Text="断开连接"};
+                forget.Click+=async(_,_)=>{if(hub=="健康"&&hasRing)await ForgetConnection(true);};
+                menu.Items.Add(again);menu.Items.Add(forget);more.Flyout=menu;actions.Children.Add(more);
+                var stamp=sleepResult.S("sync");
+                column.Children.Add(Two(Sub(stamp==""?"Oura":"Oura  ·  更新于 "+stamp,13),actions));
+            }else{
+                var view=Btn("查看画面",async()=>await DeviceRun("preview"),true);
+                column.Children.Add(Two(view,Btn("断开连接",async()=>await ForgetConnection(false))));
+            }
         }else{
             column.Children.Add(Btn(ring?"连接 Oura":"连接 TP-LINK",async()=>await ConnectDevice(ring),true));
         }

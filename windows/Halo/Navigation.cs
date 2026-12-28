@@ -75,7 +75,7 @@ public sealed partial class MainWindow {
     }
     void UpdateNav(){
         string selected=hub==""?"主管家":hub;
-        foreach(var button in new[]{PrimaryNav,SleepNav,HomeNav,GrowthNav}){
+        foreach(var button in new[]{PrimaryNav,HealthNav,HomeNav,GrowthNav}){
             bool on=selected==button.Tag.ToString();
             if(on)button.Background=BrushOf("SubtleFillColorSecondaryBrush");
             else button.ClearValue(Control.BackgroundProperty);
@@ -100,7 +100,7 @@ public sealed partial class MainWindow {
         hubVersion=hub+version;HubStack.Children.Clear();
         HubStack.Children.Add(Text(hub,29,true));
         switch(hub){
-            case "睡眠":SleepPage();break;
+            case "健康":HealthPage();break;
             case "家":HousePage();break;
             case "成长":GrowthPage();break;
         }

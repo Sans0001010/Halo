@@ -66,7 +66,7 @@ public sealed partial class MainWindow{
                 await Request("platform","guard");
                 Assert(state["sim"]?["platform"].Rows("guard").Any()==true,"approval exercise");
                 modal!.Hide();await Task.Delay(450);
-                Navigate("睡眠");await Shot("demo-sleep");
+                Navigate("健康");await Shot("demo-sleep");
                 Assert(state.Rows("nights").Count()==7,"demo sleep through normalized records");
                 sleepDay=2;RefreshHub(true);
                 Assert(state.Rows("nights").ElementAt(2).N("minutes")==408,"select sleep day");
@@ -82,7 +82,7 @@ public sealed partial class MainWindow{
             await Request();Assert(Active&&Cloud&&state.B("ready"),"authenticated");
             await Shot("home");
             Assert(primary==current&&children.Count==0&&Heading.Text=="主管家","single primary");
-            Entry.Text="保留草稿";Navigate("睡眠");await Shot("sleep");
+            Entry.Text="保留草稿";Navigate("健康");await Shot("sleep");
             Assert(Entry.Text=="保留草稿"&&!state.Rows("nights").Any()&&Dialogue.Visibility==Hide,"sleep without access");
             async Task Linked(){
                 for(int i=0;i<120&&connector!=null;i++)await Task.Delay(60);
@@ -93,11 +93,22 @@ public sealed partial class MainWindow{
             Assert(modal!=null&&!modal.IsPrimaryButtonEnabled,"Oura user must authorize");
             await Shot("connect-oura",modal!.Content as UIElement);
             modal.Hide();await scope;
-            await DeviceRun("connect_oura",client:"example",secret:"dummy");
+            await DeviceRun("connect_oura",client:"example",secret:"dummy",mode:"full");
             Assert(hasRing&&sleepResult.Rows("nights").Count()==7,"authorized sleep in isolated window "+linkNote);
+            Assert(HealthDays.Length==7&&HealthDays.Last().N("steps")==8536&&Granted("heart_health"),"all health sections");
+            Assert(!sleepResult!.ToString().Contains("example.invalid")&&!sleepResult.ToString().Contains("never forward"),"redacted health");
+            await Shot("health-overview");
+            foreach(var tab in new[]{"睡眠","运动与放松","我的戒指"}){
+                Press(ButtonNamed(HubStack,tab)!);await Task.Delay(180);
+                Assert(healthTab==tab,"health "+tab);await Shot("health-"+tab);
+            }
+            var again=ConnectDevice(true,true);await Task.Delay(460);
+            Assert(modal!=null&&modal.IsPrimaryButtonEnabled,"reconnect without credential reentry");modal!.Hide();await again;
             Navigate("成长");Assert(sleepResult==null,"no sleep data in growth");
-            Navigate("睡眠");await Linked();
+            Navigate("健康");await Linked();
             Assert(hasRing&&sleepResult.Rows("nights").Count()==7,"authorized sync on open");
+            await DeviceRun("reconnect_oura",mode:"sleep");
+            Assert(healthMode=="sleep"&&HealthDays.Length==0&&sleepResult.Rows("nights").Count()==7,"narrow scope");
             await DeviceRun("forget_oura");Assert(!hasRing&&sleepResult==null,"ring disconnected");
             Navigate("家");await Linked();await Shot("house");
             var cameraScope=ConnectDevice(false);await Task.Delay(430);
@@ -229,7 +240,12 @@ public sealed partial class MainWindow{
             Root.RequestedTheme=ElementTheme.Dark;Root.Background=new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Black);
             await Shot("dark");
             Assert(((Microsoft.UI.Xaml.Media.SolidColorBrush)Sub("日期").Foreground).Color.R>165,"dark contrast");
-            Navigate("家");await Shot("dark-house");Navigate("睡眠");await Shot("dark-sleep");
+            Navigate("家");await Shot("dark-house");Navigate("健康");await Shot("dark-sleep");
+            await Linked();
+            await DeviceRun("connect_oura",client:"example",secret:"dummy",mode:"full");
+            Assert(hasRing&&HealthDays.Length==7,"narrow dark health connected");
+            await Shot("health-dark-narrow");
+            await DeviceRun("forget_oura");
             Assert(true,"finished");
         }catch(Exception ex){RecordFailure(ex);}
         finally{Close();}

@@ -4,10 +4,12 @@ Windows 个人版独有。两条连接分别授权、分别断开。无声版仅
 
 ## Oura
 
-1. 打开「睡眠 → 连接 Oura → 打开 Oura 应用管理」，登录 [Oura 官方应用管理页](https://cloud.ouraring.com/oauth/applications)。个人使用可自行登记应用。回调地址需完全匹配 `http://localhost:8879/oura/callback`。网页注册时保留 Daily，取消其余所有 Scope。回调地址中的 localhost 必须原样填写，监听仅绑定本机回环地址。已有符合条件的个人应用可以继续用。
-2. 将应用的 Client ID 与 Client Secret 输入本机 Halo，点击「继续到 Oura 授权」。Halo 打开默认浏览器，登录密码只输入在 Oura 官方网页。在五分钟内授权，回到睡眠页核对日期和时长。Oura App 需先与戒指同步。
-3. [官方授权说明](https://cloud.ouraring.com/docs/authentication)中的 daily 还包括活动和准备度。Halo 只读 [v2 睡眠接口](https://cloud.ouraring.com/v2/docs) 最近七个本地日期，筛选主睡眠。原始回包可能含其他健康字段，不写入磁盘。日期、起止时间和时长只在当前页面保留。再次进入睡眠页时自动同步，也可以手动重试。尚未用于 GPT、后台监督或晨报。
-4. 「断开连接」会在确认后清除本机保存的应用凭据和授权。要彻底撤销云端授权，还需在 Oura 账户中移除该授权。换账号前先断开原连接。
+1. 打开「健康 → 连接 Oura」。在 [Oura 应用管理页](https://developer.ouraring.com/applications) 登记自己的应用，回调地址严格填写 `http://localhost:8879/oura/callback`，仅绑定本机回环地址。门户要求的[隐私政策](oura-privacy.md)和[使用条款](oura-terms.md)请使用与你的部署相符的版本。
+2. 完整健康支持 Daily、Heartrate、Stress、SpO2、Heart Health、Workout、Session、Ring Configuration、Tag、Personal、Email。健康指标与戒指略去最后三项。仅睡眠只申请 Daily。门户允许的 Scope 要覆盖你选择的范围，Required 可留空。
+3. 将 Client ID 和 Client Secret 仅填入本机对话框。点「继续到 Oura 授权」，在 5 分钟内于 Oura 官方网页登录并同意所需权限。不要向 Halo 提供 Oura 登录密码。第一次同步前请让 Oura App 与戒指同步。
+4. 每次打开健康页或点「同步健康」时读取近期数据。概览显示最新评分及各指标的记录日期，柱状图从左到右为本地最近七天，悬停可查看每日数值。睡眠页可选择某晚。单项失败时展开「部分项目未同步」核对。若网页授权失败，先检查应用范围与回调地址。不要分享带有授权码的地址。
+5. 连接菜单中的「重新授权」可复用本机加密保存的应用凭据调整权限。旧版仅睡眠连接不会自动扩大范围。选择「断开连接」并确认可移除本机授权。要撤销 Oura 端的权限，需另在 Oura 账户中移除授权。
+6. 参考 [Oura 授权说明](https://cloud.ouraring.com/docs/authentication)和 [Oura API v2](https://cloud.ouraring.com/v2/docs)。运行 `python -B -m unittest discover -s tests -p test_oura_health.py` 验证多权限授权、脱敏、分项失败和续期。测试使用合成数据。
 
 ## TP-LINK
 

@@ -46,8 +46,8 @@ from pathlib import Path
 import device_links as d, sleep_summary
 from datetime import date
 d.owner=lambda epoch:d.Store(Path(__file__).parent/"proof.db")
-d.oura_link.connect=lambda user,secret: {"token":"fake"}
-d.oura_link.nights=lambda account,save:sleep_summary.example_week(date.today().isoformat())
+from tools.health_fixture import install
+install()
 def frames(profile,ready,output):
     d.camera_url(profile)
     ready()

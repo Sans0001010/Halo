@@ -36,8 +36,8 @@
                             <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE8BD;" FontSize="17"/><TextBlock Text="主管家" VerticalAlignment="Center"/></StackPanel>
                         </Button>
                         <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="12,10,12,10"/>
-                        <Button x:Name="SleepNav" Click="NavigateClick" Style="{StaticResource Nav}" AutomationProperties.Name="睡眠" Tag="睡眠" MinHeight="44">
-                            <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE708;" FontSize="17"/><TextBlock Text="睡眠" VerticalAlignment="Center"/></StackPanel>
+                        <Button x:Name="HealthNav" Click="NavigateClick" Style="{StaticResource Nav}" AutomationProperties.Name="健康" Tag="健康" MinHeight="44">
+                            <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xEB51;" FontSize="17"/><TextBlock Text="健康" VerticalAlignment="Center"/></StackPanel>
                         </Button>
                         <Button x:Name="HomeNav" Click="NavigateClick" Style="{StaticResource Nav}" AutomationProperties.Name="家" Tag="家" MinHeight="44">
                             <StackPanel Orientation="Horizontal" Spacing="14"><FontIcon Glyph="&#xE80F;" FontSize="17"/><TextBlock Text="家" VerticalAlignment="Center"/></StackPanel>
