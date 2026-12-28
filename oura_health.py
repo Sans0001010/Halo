@@ -49,9 +49,18 @@ def scope_set(value):
     return result
 
 
+def date_bounds(name, now):
+    # Timestamp-based collections stop at midnight when given a bare end date.
+    # A zoned upper bound includes this morning without requesting a future day.
+    if name in ("sleep", "daily_activity", "workout", "session"):
+        end = now.isoformat(timespec="seconds")
+    else:
+        end = now.date().isoformat()
+    return {"start_date": str(now.date() - timedelta(days=6)), "end_date": end}
+
+
 def queries(mode, granted, now):
     scopes = set(profiles[mode]).intersection(granted)
-    first = now.date() - timedelta(days=6)
     for name, (scope, fields) in ROUTES.items():
         if mode == "sleep" and name != "sleep":
             continue
@@ -65,7 +74,7 @@ def queries(mode, granted, now):
             query.update(start_datetime=begin.astimezone(timezone.utc).isoformat(timespec="seconds"),
                          end_datetime=now.astimezone(timezone.utc).isoformat(timespec="seconds"))
         elif name not in ("personal_info", "ring_configuration"):
-            query.update(start_date=str(first), end_date=str(now.date()))
+            query.update(date_bounds(name, now))
         yield name, query
 
 

@@ -97,7 +97,9 @@ class DeviceLinks(unittest.TestCase):
             rows=oura.nights(account,saved.append,now)
             self.assertEqual(saved[0]["refresh"],"next")
             self.assertEqual(req.call_args_list[1].kwargs["access"],"new")
-            self.assertEqual(req.call_args_list[1].args[0],"/v2/usercollection/sleep?start_date=2026-11-10&end_date=2026-11-16")
+            first=urlsplit(req.call_args_list[1].args[0])
+            self.assertEqual(first.path,"/v2/usercollection/sleep")
+            self.assertEqual(parse_qs(first.query),{"start_date":["2026-11-10"],"end_date":["2026-11-16T09:00:00+08:00"]})
             self.assertIn("next_token=second",req.call_args_list[2].args[0])
         self.assertEqual(rows,[dict(day="2026-11-16",start="00:00",end="08:00",minutes=425)])
 

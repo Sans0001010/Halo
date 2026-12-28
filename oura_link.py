@@ -4,7 +4,7 @@ https://cloud.ouraring.com/docs/authentication
 https://cloud.ouraring.com/v2/docs
 """
 import base64
-from datetime import datetime, timedelta
+from datetime import datetime
 import hashlib
 import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -17,7 +17,7 @@ import ssl
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 from sleep_summary import oura_nights
-from oura_health import ROUTES, scope_set, profiles, HEALTH_BASE
+from oura_health import ROUTES, scope_set, profiles, HEALTH_BASE, date_bounds
 
 HOST = "api.ouraring.com"
 # Oura permits plain HTTP only for the literal localhost name. Bind only to loopback.
@@ -223,8 +223,7 @@ def fresh(account,save):
 def nights(account,save,now=None):
     account=fresh(account,save)
     now=now or datetime.now().astimezone()
-    day=now.date()
-    args=dict(start_date=str(day-timedelta(days=6)),end_date=str(day))
+    args=date_bounds("sleep",now)
     docs=[]
     for _ in range(4):
         data=request(SLEEP+"?"+urlencode(args),access=account["access"])

@@ -97,6 +97,34 @@ class Health(unittest.TestCase):
         for path in ("https://example.invalid","/v2/usercollection/sleep/../personal_info","/v2/usercollection/rest_mode_period"):
             with self.assertRaises(api.LinkError):api.request(path,access="dummy")
 
+    def test_today_is_not_lost_at_midnight_on_timestamp_routes(self):
+        q=dict(data.queries("full",data.profiles["full"],self.now))
+        for name in ("sleep","daily_activity","workout","session"):
+            self.assertEqual(q[name]["start_date"],"2026-05-26")
+            self.assertEqual(q[name]["end_date"],"2026-06-01T18:25:00+08:00")
+        for name in ("daily_readiness","daily_sleep","daily_spo2","daily_stress"):
+            self.assertEqual(q[name]["end_date"],"2026-06-01")
+        self.assertEqual(data.date_bounds("sleep",datetime.fromisoformat("2027-01-01T00:03:05-05:00")),
+            {"start_date":"2026-12-26","end_date":"2027-01-01T00:03:05-05:00"})
+
+    def test_today_main_sleep_arrives_in_both_modes_without_nap_or_old_night(self):
+        def read(path,access):
+            query=parse_qs(urlsplit(path).query)
+            if urlsplit(path).path!=api.SLEEP:
+                return {"data":[]}
+            today=datetime.fromisoformat(query["end_date"][0])
+            if today.tzinfo is None or today<=datetime.fromisoformat("2026-06-01T07:30:00+08:00"):
+                return {"data":[]}
+            doc=dict(type="long_sleep",id="fake-main",total_sleep_duration=25200,
+                     bedtime_start="2026-05-31T23:30:00+08:00",bedtime_end="2026-06-01T07:30:00+08:00")
+            return {"data":[doc,dict(doc,id="nap",type="late_nap"),
+                dict(doc,id="old",bedtime_start="2026-05-24T23:30:00+08:00",bedtime_end="2026-05-25T07:30:00+08:00")]}
+        with patch.object(api,"request",side_effect=read):
+            full=api.health(self.grant,self.fail,self.now)["nights"]
+            basic=api.nights(dict(self.grant,mode="sleep",scopes=["daily"]),self.fail,self.now)
+        self.assertEqual(full,basic)
+        self.assertEqual(full,[dict(day="2026-06-01",start="23:30",end="07:30",minutes=420)])
+
     def test_health_partial_grant_denial_and_paging(self):
         calls=[]
         def response(path,access):
