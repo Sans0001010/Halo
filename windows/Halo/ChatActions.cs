@@ -24,8 +24,8 @@ public sealed partial class MainWindow{
         if(stale)Render();
         Inbox.Visibility=inbox.Any(r=>!r.B("seen"))?Show:Hide;
         if(marking||hub!=""||current!=primary||Hwnd!=GetForegroundWindow())return;
-        for(int i=0;i<current.Turns.Count&&i<Feed.Children.Count;i++){
-            string id=current.Turns[i].Prompt.S("id");
+        for(int i=0;i<Feed.Children.Count&&FirstVisible+i<current.Turns.Count;i++){
+            string id=current.Turns[FirstVisible+i].Prompt.S("id");
             if(!inbox.Any(r=>r.S("id")==id&&!r.B("seen")))continue;
             var item=(FrameworkElement)Feed.Children[i];
             var y=item.TransformToVisual(History).TransformPoint(new(0,0)).Y;
@@ -59,7 +59,6 @@ public sealed partial class MainWindow{
             if(mode=="weather"&&!state["options"].B("weather")){Toast("可在设置中开启在线天气。");return;}
             if(mode=="model"&&!state["writer"].B("available")){Toast("本地模型还未就绪。");return;}
             if(mode is not ("gpt" or "weather" or "direct" or "task" or "model")){Toast("请检查本机主机版本。");return;}
-            if(retry!=null)c.Turns.Remove(retry);
             var localContext=c.Turns.Where(t=>mode=="model"&&!t.Error&&t.Query!=""&&
                 t.Mode=="model"&&t.Reply!="").TakeLast(3).Select(t=>new{q=t.Query,a=t.Reply}).ToArray();
             var lastPrompt=c.Turns.LastOrDefault();
@@ -137,7 +136,7 @@ public sealed partial class MainWindow{
         }
         else if(t.Mode=="weather")t.ModelContext="天气查询，日期偏移 "+current.Day+" 天。";
         Finish(response!=""?response:job.S("error"),response=="");
-        if(!local&&!Demo&&Active&&!voiceOn&&response!=""&&t.Review==null&&
+        if(!t.Restored&&!local&&!Demo&&Active&&!voiceOn&&response!=""&&t.Review==null&&
             state["audio"].B("read_replies")&&RouteKey()!="")_=ReadReply(t.Request);
     }
     async Task ReadReply(string request){

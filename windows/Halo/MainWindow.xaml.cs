@@ -194,7 +194,13 @@ public sealed partial class MainWindow : Window {
             catch{throw new InvalidOperationException("无法连接本机核心，请检查 Halo 安装目录。");}
             if(ended)throw new OperationCanceledException();
             if(d.S("issue")!="")throw new InvalidOperationException(d.S("issue"));
-            Apply(d);return d["result"]??new JsonObject();
+            var result=d["result"];
+            if(!Demo&&!d.B("locked")&&d.S("conversation")!=""){
+                if(!locked&&d.S("conversation")!=state.S("conversation"))Protect("正在切换个人档案…");
+                if(locked)d=await RestorePrimary(d);
+            }
+            if(ended)throw new OperationCanceledException();
+            Apply(d);return result??new JsonObject();
         }finally{gate.Release();}
     }
     async Task<bool> Act(string area,string action,object? data=null){
@@ -243,6 +249,7 @@ public sealed partial class MainWindow : Window {
         RefreshHub(first);
         StopAudio.Visibility=Playing?Show:Hide;
         if(first){Render();Enter(Welcome,12);Breathe();InputFocus();}
+        if(d.B("history_issue")&&!old.B("history_issue"))Toast("有消息未能保存，请检查本机存储空间。");
         Collect();SyncInbox();updateModal?.Invoke();Controls();
         if(first)foreach(var id in Panels)if(Environment.GetCommandLineArgs().Contains("--panel="+id))OpenPanel(id);
         if(first&&WantsInbox)OpenInbox();

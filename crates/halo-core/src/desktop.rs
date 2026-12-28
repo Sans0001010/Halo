@@ -129,6 +129,8 @@ fn allowed(area: &str, action: &str) -> bool {
                 "gpt",
                 "plan"
                     | "ask"
+                    | "history"
+                    | "archive_voice"
                     | "compact"
                     | "continuous"
                     | "select_model"
@@ -270,6 +272,8 @@ fn snapshot(d: &Value) -> Result<Value, &'static str> {
         "tasks":tasks,"target":life["target"],"quiet":life["day_quiet"]
     });
     snapshot["leads"] = a["leads"].clone();
+    snapshot["conversation"] = life["conversation_id"].clone();
+    snapshot["history_issue"] = g["history_issue"].clone();
     Ok(snapshot)
 }
 pub fn request(v: &Value) -> Result<Value, &'static str> {

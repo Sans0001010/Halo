@@ -71,9 +71,11 @@ def start(service,p,*,approved=None,existing=None):
             service.running=None
             if not approved:
                 work.update(busy=False,error="已停止查询。",text="")
+                service.record_reply(work)
                 return
             if issue:
                 work.update(text=issue,busy=False,waiting_city="城市" in issue)
+                service.record_reply(work)
                 return
             work.update(text=facts,busy=False,forecast=facts,card=card)
             if (use_gpt and time.monotonic()-host.desktop_seen<3.5 and service.view()["text_ready"]):
@@ -85,6 +87,7 @@ def start(service,p,*,approved=None,existing=None):
                     service._start(gpt_text.payload(prompt,[]),forecast=work)
                 except ValueError:
                     work.update(text=facts,busy=False)
+            service.record_reply(work)
     try:
         threading.Thread(target=run,name="HaloWeather",daemon=True).start()
     except RuntimeError:

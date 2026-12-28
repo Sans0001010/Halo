@@ -110,6 +110,11 @@ d.main()
             return actual(op,**fields)
         def respond(key,body,emit):
             q=body["input"][-1]["content"]
+            if q=="重新打开后继续画":
+                assert "前期目标是完成松林系列" in str(body["input"])
+                assert "最后选了青绿" in str(body["input"])
+                assert "仅在子会话里画鲸鱼" not in str(body["input"])
+                return dict(text="继续用青绿画松林。",cost_micros=600)
             if q=="这周想把森林插画改成水彩":
                 assert body["text"]["format"]["name"]=="halo_dialogue"
                 return dict(text="水彩很适合画雾气。",cost_micros=410,
@@ -217,10 +222,16 @@ fn simulated(v:&Value)->Result<Vec<u8>,&'static str>{
             lib=base/"build"/"halo-core"/"release"/"halo_proof.dll"
             cmd(["dotnet","build","-c","Proof","--no-restore","-p:HaloCorePath="+str(lib)],base/"windows"/"Halo")
         exe=next((base/"windows"/"Halo"/"bin"/"Proof").rglob("Halo.exe"))
-        for is_demo in (False,True):
-            folder=dest/"demo" if is_demo else dest
+        for phase in ("first","resume","again","demo"):
+            if phase=="resume":
+                from uuid import uuid4
+                # Long history includes records persisted by the first real WinUI process.
+                for n in range(39):
+                    host.cloud.history.save(dict(id=uuid4().hex,mode="gpt",q=f"旧目标松林{n}",a="画"*175,shares=[]))
+            folder=dest if phase=="first" else dest/phase
             folder.mkdir(exist_ok=True)
-            proc=subprocess.run([str(exe)]+(["--demo"] if is_demo else []),cwd=temp,env=dict(env,HALO_PROOF_DEST=str(folder)),timeout=65)
+            proc=subprocess.run([str(exe)]+(["--demo"] if phase=="demo" else []),cwd=temp,
+                                env=dict(env,HALO_PROOF_DEST=str(folder),HALO_PROOF_PHASE=phase),timeout=90)
             result=folder/"result.txt";text=result.read_text(encoding="utf8") if result.exists() else ""
             print(proc.returncode,text[-1150:])
             assert proc.returncode==0 and text.rstrip().endswith("OK  finished")

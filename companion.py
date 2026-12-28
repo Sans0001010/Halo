@@ -236,6 +236,7 @@ class Companion:
             row["voice"]="claimed" if speak else "off"
             owner.life._commit(d)
             self.opener=(row["id"],now,msg,not ordinary)
+            h.cloud.history.prompt(row,msg)
             owner.last_alert=now
             owner.pending_notice=owner.pending_notice or row["notice"]=="pending"
             self.last_result="GPT 发起了一次聊天。"

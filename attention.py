@@ -197,6 +197,8 @@ class Attention(OwnerActions):
         if row["delivered"]:
             return
         row["delivered"] = True
+        if not self.host.demo and not row.get("smart"):
+            self.host.cloud.history.prompt(row,_label(d,row))
         t = _task(d, row)
         if not t or t.get("outstanding") != row["id"]:
             return
@@ -641,5 +643,7 @@ class Attention(OwnerActions):
                 raise Denied("没有开放这项操作。")
             if d != self.life._state:
                 self.life._commit(d)
+            if action=="resolve" and not h.demo:
+                h.cloud.history.resolved(p["id"],p["allow"],result)
             self.after_change()
             return result

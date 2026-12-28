@@ -30,7 +30,9 @@ public sealed partial class MainWindow {
             string epoch=state.S("epoch");
             pendingTurn.Compacting=true;Render();
             try{
-                var start=await Request("gpt","compact",new{summary=c.Summary,context=prefix.Select(PairForModel).ToArray()});
+                var compact=new Dictionary<string,object>{{"summary",c.Summary},{"context",prefix.Select(PairForModel).ToArray()}};
+                if(c==primary&&prefix[^1].Request.Length==32)compact["through"]=prefix[^1].Request;
+                var start=await Request("gpt","compact",compact);
                 string id=start.S("id");
                 if(id=="")throw new InvalidOperationException("未取得整理请求编号。");
                 pendingTurn.Request=id;

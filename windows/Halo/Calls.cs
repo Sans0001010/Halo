@@ -139,6 +139,7 @@ public sealed partial class MainWindow{
                         // A general playback stop would invalidate the review epoch.
                         voiceOn=false;session++;Cut();modal?.Hide();
                         Append(new Turn(q,"voice_proposal"){Reply=review.S("preview"),Review=review,Shared=Shared()});
+                        if(current==primary)await Act("gpt","archive_voice",new{id});
                         return;
                     }
                     if((!interrupted&&answer=="")||state["job"].S("error")!="")throw new InvalidOperationException(state["job"].S("error"));
@@ -174,6 +175,7 @@ public sealed partial class MainWindow{
                 if(interrupted){subtitle.Text="";previous="";}
                 else{
                     Append(new Turn(q,"voice"){Reply=answer});
+                    if(cloud&&current==primary)await Act("gpt","archive_voice",new{id=state["job"].S("id")});
                     if(cloud)previous=state["job"].S("id");else context.Add(new{q,a=answer});
                 }
                 status.Text="在听";tip.Text="可以接着说，安静 25 秒后挂断";

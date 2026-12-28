@@ -36,6 +36,9 @@ internal sealed class Conversation {
     public List<Turn> Turns=new();
     public string Summary="";
     public int Summarized;
+    public long Oldest,Through;
+    public bool HasEarlier;
+    public int Visible=32;
     public HashSet<string> SummaryShares=new();
     public DateTime Stamp=DateTime.Now;
     public string Title=>Turns.FirstOrDefault()?.Query is {Length:>0} q?q.Replace('\n',' '):Turns.Count>0?"Halo 的提醒":Draft;
@@ -43,6 +46,6 @@ internal sealed class Conversation {
 internal sealed class Turn(string q,string mode){
     public string Query=q, Mode=mode, ModelContext="", Reply="", Request="", Forecast="";
     public JsonNode? Card, Prompt, Review;
-    public bool Error,Compacting,Cancelled,NotApplied;
+    public bool Error,Compacting,Cancelled,NotApplied,Restored;
     public HashSet<string> Shared=new();
 }

@@ -43,13 +43,15 @@ public sealed partial class MainWindow {
         Render(true);
     }
     void Tail()=>DispatcherQueue.TryEnqueue(()=>{History.UpdateLayout();History.ChangeView(null,History.ScrollableHeight,null,true);});
-    void Render(bool animate=false){
+    int FirstVisible=>Math.Max(0,current.Turns.Count-current.Visible);
+    void Render(bool animate=false,bool scroll=true){
         bool empty=current.Turns.Count==0;
         Heading.Text=current==primary?"主管家":ChildTitle(current);UpdateNav();Welcome.Visibility=empty?Show:Hide;
         History.Visibility=empty?Hide:Show;Lower.Height=empty?new GridLength(1,GridUnitType.Star):new GridLength(0);
         Feed.Children.Clear();
-        foreach(var t in current.Turns)Feed.Children.Add(Message(t));
-        if(!empty){if(animate)Enter(Feed.Children.Last());Tail();}
+        Earlier.Visibility=FirstVisible>0||current.HasEarlier?Show:Hide;
+        foreach(var t in current.Turns.Skip(FirstVisible))Feed.Children.Add(Message(t));
+        if(!empty){if(animate)Enter(Feed.Children.Last());if(scroll)Tail();}
         Controls();
     }
     TextBlock? stream;

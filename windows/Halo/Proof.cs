@@ -80,6 +80,31 @@ public sealed partial class MainWindow{
                 Assert(true,"finished");return;
             }
             await Request();Assert(Active&&Cloud&&state.B("ready"),"authenticated");
+            var phase=Environment.GetEnvironmentVariable("HALO_PROOF_PHASE");
+            if(phase is "resume" or "again"){
+                Assert(current==primary&&children.Count==0&&Earlier.Visibility==Show,"reopened primary only");
+                Assert(Feed.Children.Count<=32&&primary.Turns.All(t=>t.Review==null),"bounded visual page, no grants");
+                if(phase=="resume"){
+                    Assert(primary.Turns.Any(t=>t.Query=="监督我")&&primary.Turns.Any(t=>t.Mode=="voice"),"text and voice across process restart");
+                    Assert(primary.Turns.Any(t=>t.Card!=null)&&primary.Turns.Any(t=>t.Query=="半小时后提醒我出门"&&t.Mode=="tool"),"restored weather and resolved action");
+                    Press(Earlier);await Task.Delay(420);
+                    Assert(Feed.Children.Count>32,"older messages");
+                    await TypeTest("最后选了青绿","gpt");
+                    Assert(primary.Summary.Contains("松林")&&primary.Summarized>0,"durable compaction");
+                    CreateChild();await TypeTest("仅在子会话里画鲸鱼","gpt");
+                }else{
+                    Assert(primary.Summary.Contains("松林")&&primary.Turns.Last().Query=="最后选了青绿","restored summary and tail");
+                    Assert(primary.Turns.All(t=>!t.Query.Contains("鲸鱼")),"no child in history");
+                    Assert(primary.HasEarlier,"database page boundary");
+                    Press(Earlier);await Task.Delay(650);
+                    Assert(primary.Turns.Any(t=>t.Query=="监督我"),"older records across compaction");
+                    await TypeTest("重新打开后继续画","gpt");
+                    Assert(primary.Turns.Last().Reply=="继续用青绿画松林。","foreground remembers previous run");
+                    await Shot("resumed");
+                }
+                Assert(!state.B("history_issue"),"durable writes");
+                Assert(true,"finished");return;
+            }
             await Shot("home");
             Assert(primary==current&&children.Count==0&&Heading.Text=="主管家","single primary");
             Entry.Text="保留草稿";Navigate("健康");await Shot("sleep");
@@ -311,6 +336,7 @@ public sealed partial class MainWindow{
             await Request("senses","privacy",new{enabled=true});
             Assert(locked&&children.Count==0&&primary.Turns.Count==0&&Entry.Text==""&&HubStack.Children.Count==0,"privacy clears");
             await Request("senses","privacy",new{enabled=false});
+            Assert(primary.Turns.Any(t=>t.Query=="监督我")&&primary.Turns.All(t=>t.Review==null),"unlock restores primary without replay");
             AppWindow.Resize(new(455,716));await Shot("narrow");
             Assert(!Shell.IsPaneOpen&&Dialogue.Visibility==Show,"narrow");
             Root.RequestedTheme=ElementTheme.Dark;Root.Background=new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Black);

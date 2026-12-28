@@ -44,7 +44,10 @@ def copy_state(source, target):
         if not src.is_file() or src.is_symlink():
             raise ValueError("缺少本机备份文件。")
     target.mkdir(parents=True, exist_ok=False)
-    for name in DATABASES:
+    optional=("chat.sqlite3",) if (source/"chat.sqlite3").exists() else ()
+    for name in DATABASES+optional:
+        if (source/name).is_symlink() or not (source/name).is_file():
+            raise ValueError("备份文件不可用。")
         with closing(sqlite3.connect((source / name).as_uri() + "?mode=ro", uri=True)) as old:
             old.execute("PRAGMA trusted_schema=OFF")
             if old.execute("PRAGMA integrity_check").fetchone()[0] != "ok":

@@ -3,6 +3,7 @@ import base64
 import json
 import dialogue
 import continuity
+import chat_history
 from importlib.util import find_spec
 import secrets
 import sqlite3
@@ -27,6 +28,7 @@ class GPTService:
     def __init__(self, host, folder):
         self.host = host
         self.budget = Budget(folder, demo=host.demo)
+        self.history=chat_history.History(folder)
         self.chat, self.job = _empty(), _empty()
         self.running = None
         self.has_ws = find_spec("websocket") is not None
@@ -37,6 +39,20 @@ class GPTService:
         self.read_turn=None
         self.refreshing=False
         self.catalog_error=""
+
+    def shared_ids(self):
+        from assistant_memory import data
+        a=data(self.host.life._state)
+        if not self.host.attention.options["tools"]:
+            return []
+        ids=[r["id"] for r in a["memories"] if r["shared"]]
+        if self.host.attention.options["learning"] and self.host.attention.options["smart"]:
+            ids.extend(r["id"] for r in continuity.visible(a))
+        return ids
+
+    def record_reply(self,work):
+        if self.history.pending and not work.get("busy") and work["id"]==self.history.pending["id"]:
+            self.history.finish(work,self.shared_ids())
 
     def prepare_read(self, work):
         """Bind speech to this request and saved speaker, never to an arbitrary client string."""
@@ -142,7 +158,7 @@ class GPTService:
         ready=state["ready"]
         if ready and available < text_cap:
             state.update(ready=False, reason="当前文字型号的单次预留超过可用额度，可切换型号。")
-        state.update(dialogue="gpt-flow",busy=self.running is not None, assessing=bool(self.running and "decision" in self.running[0]), chat=self.chat.copy(), job=self.job.copy(),
+        state.update(dialogue="gpt-flow",history_issue=self.history.issue,busy=self.running is not None, assessing=bool(self.running and "decision" in self.running[0]), chat=self.chat.copy(), job=self.job.copy(),
                      text_ready=state["ready"], voice_ready=ready and self.has_ws and available >= voice_cap)
         if state["ready"] and not state["voice_ready"]:
             state["reason"] = (f"语音每轮需预留 ${voice_cap/1e6:.2f}，余额或预算不足。" if self.has_ws
@@ -163,6 +179,14 @@ class GPTService:
         h = self.host
         if (h.demo and action!="plan") or h.guest or h.privacy:
             raise Denied("当前模式不允许使用 GPT。")
+        if action=="history" and set(params)=={"before"}:
+            require(h.active(),"请先解锁电脑。")
+            return self.history.page(params["before"])
+        if action=="archive_voice" and set(params)=={"id"}:
+            require(h.active() and params["id"] and params["id"]==self.job["id"] and not self.job["busy"]
+                    and not self.job.get("interrupted") and not self.job["error"] and self.job["text"])
+            self.history.voice(self.job)
+            return {}
         if action == "cancel" and not params:
             self.stop()
             if self.job["play_id"] == h.sound.run_id:
@@ -228,11 +252,13 @@ class GPTService:
         if action == "compact":
             state=self.view()
             require(state.get("text_ready"),state.get("reason") or "当前暂时无法整理前文。")
-            require(state.get("continuous") and set(params)=={"context","summary"}, "请先启用连续对话。")
+            require(state.get("continuous") and set(params) in ({"context","summary"},{"context","summary","through"})
+                    and ("through" not in params or chat_history.valid_id(params["through"])), "请先启用连续对话。")
             remaining=state["remaining"] if state.get("provider") else min(state["remaining"],state.get("balance") or 0)
             require(remaining >= gpt_text.RESERVE_MICROS+halo_core.model("text",state["text_model"])["reserve"],
                     "本月剩余额度不足以整理前文并回答，未发起请求。")
-            return self._start(gpt_text.compact_payload(params["context"],params["summary"]), compact=True)
+            return self._start(gpt_text.compact_payload(params["context"],params["summary"]), compact=True,
+                               through=params.get("through"))
         if action == "weather":
             import weather
             return weather.start(self,params)
@@ -275,7 +301,7 @@ class GPTService:
                 continuity.attach(body)
             if opener:
                 body["input"].insert(-1,dict(role="assistant",content=opener))
-            result=self._start(body)
+            result=self._start(body,primary=bool(params.get("primary")))
             if private:
                 self.read_turn=None
             h.attention.companion.activity()
@@ -330,7 +356,8 @@ class GPTService:
             result = self._start(pcm, voice=True, route=route, context=context)
             return dict(h.snapshot("desktop"), result=result)
 
-    def _start(self, payload, *, voice=False, route=None, context=None, background=None, forecast=None, compact=False):
+    def _start(self, payload, *, voice=False, route=None, context=None, background=None, forecast=None, compact=False,
+               primary=False,through=None):
         state = self.view()
         require(not self.running and state["voice_ready" if voice else "text_ready"], state["reason"])
         cancel = threading.Event()
@@ -371,18 +398,21 @@ class GPTService:
         else:
             self.chat = work
             self.prepare_read(work)
+        if primary:
+            self.history.start(work,payload["input"][-1]["content"],self.shared_ids())
         self.running = work, cancel, client
-        args = (self.running, ticket, payload, voice, route, context, self.host.epoch)
+        args = (self.running, ticket, payload, voice, route, context, self.host.epoch,through)
         try:
             threading.Thread(target=self._execute, args=args, daemon=True, name="HaloGPT").start()
         except RuntimeError:
             self.running = None
             work.update(busy=False, error="未启动请求。")
+            self.record_reply(work)
             self.budget.settle(ticket, 0)
             raise ValueError("无法启动请求。") from None
         return {"id": work["id"]}
 
-    def _execute(self, running, ticket, payload, voice, route, context, epoch):
+    def _execute(self, running, ticket, payload, voice, route, context, epoch,through=None):
         h, sound = self.host, self.host.sound
         work, cancel, client = running
         stream = LivePCM() if route else None
@@ -531,3 +561,7 @@ class GPTService:
                         work.update(busy=False,text="",error="天气查询已暂停，请检查授权。")
                 if work.get("decision"):
                     h.attention.companion.finish(work["decision"],work["text"])
+                elif through and not error and work.get("compacting"):
+                    self.history.checkpoint(through,answer,self.shared_ids())
+                elif not voice:
+                    self.record_reply(work)
