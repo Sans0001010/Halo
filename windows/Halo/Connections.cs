@@ -10,7 +10,7 @@ using Microsoft.UI.Xaml.Automation;
 namespace Halo;
 
 public sealed partial class MainWindow {
-    const string CallbackUrl="http://127.0.0.1:8879/oura/callback";
+    const string CallbackUrl="http://localhost:8879/oura/callback";
     const string PortalUrl="https://cloud.ouraring.com/oauth/applications";
     Process? connector;
     bool hasRing,hasCamera,previewOn,streaming;
@@ -138,7 +138,7 @@ public sealed partial class MainWindow {
                 try{Process.Start(new ProcessStartInfo(PortalUrl){UseShellExecute=true});}
                 catch{Toast("请在浏览器打开 Oura 开发者页面。");}
             }));
-            items.Children.Add(Sub("应用回调地址"));
+            items.Children.Add(Sub("仅勾选 Daily，回调地址填写"));
             var uri=Text(CallbackUrl);uri.IsTextSelectionEnabled=true;items.Children.Add(uri);
         }else{
             items.Children.Add(Text("仅预览你指定的 TP-LINK 局域网视频子码流。RTSP 传输未加密，请仅在可信家庭网络使用。切走即停止，无音频，不录像。"));

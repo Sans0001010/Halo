@@ -4,7 +4,7 @@ Windows 个人版独有。两条连接分别授权、分别断开。无声版仅
 
 ## Oura
 
-1. 打开「睡眠 → 连接 Oura → 打开 Oura 应用管理」，登录 [Oura 官方应用管理页](https://cloud.ouraring.com/oauth/applications)。个人使用可自行登记应用。回调地址需完全匹配 `http://127.0.0.1:8879/oura/callback`。如果已有这个回调的个人应用可继续用。
+1. 打开「睡眠 → 连接 Oura → 打开 Oura 应用管理」，登录 [Oura 官方应用管理页](https://cloud.ouraring.com/oauth/applications)。个人使用可自行登记应用。回调地址需完全匹配 `http://localhost:8879/oura/callback`。网页注册时保留 Daily，取消其余所有 Scope。回调地址中的 localhost 必须原样填写，监听仅绑定本机回环地址。已有符合条件的个人应用可以继续用。
 2. 将应用的 Client ID 与 Client Secret 输入本机 Halo，点击「继续到 Oura 授权」。Halo 打开默认浏览器，登录密码只输入在 Oura 官方网页。在五分钟内授权，回到睡眠页核对日期和时长。Oura App 需先与戒指同步。
 3. [官方授权说明](https://cloud.ouraring.com/docs/authentication)中的 daily 还包括活动和准备度。Halo 只读 [v2 睡眠接口](https://cloud.ouraring.com/v2/docs) 最近七个本地日期，筛选主睡眠。原始回包可能含其他健康字段，不写入磁盘。日期、起止时间和时长只在当前页面保留。再次进入睡眠页时自动同步，也可以手动重试。尚未用于 GPT、后台监督或晨报。
 4. 「断开连接」会在确认后清除本机保存的应用凭据和授权。要彻底撤销云端授权，还需在 Oura 账户中移除该授权。换账号前先断开原连接。

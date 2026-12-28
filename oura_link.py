@@ -18,8 +18,9 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from sleep_summary import oura_nights
 
 HOST = "api.ouraring.com"
+# Oura permits plain HTTP only for the literal localhost name. Bind only to loopback.
 ADDRESS = ("127.0.0.1", 8879)
-CALLBACK = "http://127.0.0.1:8879/oura/callback"
+CALLBACK = "http://localhost:8879/oura/callback"
 GRANT = "https://cloud.ouraring.com/oauth/authorize"
 SLEEP = "/v2/usercollection/sleep"
 TOKEN = "/oauth/token"
@@ -45,7 +46,7 @@ def authorization(client, state, verifier):
 
 
 def callback(path, host, state):
-    if not host or host != f"{ADDRESS[0]}:{ADDRESS[1]}" or len(path)>8192 or not path.startswith("/oura/callback?"):
+    if not host or host != urlsplit(CALLBACK).netloc or len(path)>8192 or not path.startswith("/oura/callback?"):
         return None
     parsed = urlsplit(path)
     if parsed.path!="/oura/callback" or parsed.netloc or parsed.fragment:
@@ -86,7 +87,8 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        value=callback(self.path,self.headers.get("Host"),self.server.expected)
+        hosts=self.headers.get_all("Host",[])
+        value=callback(self.path,hosts[0],self.server.expected) if len(hosts)==1 else None
         self.server.code=value
         self.send_response(200 if value else 400)
         self.send_header("Content-Type","text/html; charset=utf-8")

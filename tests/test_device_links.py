@@ -28,13 +28,20 @@ class DeviceLinks(unittest.TestCase):
         links.run(dict(action=op,approved=approval,**kw),self.db,lambda **k:self.res.append(k))
         return self.res[-1]
 
+    def test_portal_callback_matches_client_and_loopback_only(self):
+        self.assertEqual(oura.ADDRESS,("127.0.0.1",8879))
+        self.assertEqual(oura.CALLBACK,"http://localhost:8879/oura/callback")
+        root=Path(__file__).resolve().parents[1]
+        for f in ("windows/Halo/Connections.cs","docs/connections.md"):
+            self.assertIn(oura.CALLBACK,(root/f).read_text(encoding="utf8"))
+
     def test_real_loopback_callback_state_and_pkce(self):
         delivered=[]
         with closing(socket.socket()) as scope:
             scope.bind(("127.0.0.1",0))
             endpoint=scope.getsockname()
         self.enterContext(patch.object(oura,"ADDRESS",endpoint))
-        self.enterContext(patch.object(oura,"CALLBACK",f"http://127.0.0.1:{endpoint[1]}/oura/callback"))
+        self.enterContext(patch.object(oura,"CALLBACK",f"http://localhost:{endpoint[1]}/oura/callback"))
         def navigate(url):
             path=urlsplit(url)
             args=parse_qs(path.query)
@@ -43,7 +50,9 @@ class DeviceLinks(unittest.TestCase):
             self.assertEqual(args["code_challenge_method"],["S256"])
             self.assertEqual(args["redirect_uri"],[oura.CALLBACK])
             self.assertNotIn("private-secret",url)
-            with closing(http.client.HTTPConnection(*oura.ADDRESS,timeout=3)) as client:
+            redirect=urlsplit(args["redirect_uri"][0])
+            self.assertEqual(redirect.hostname,"localhost")
+            with closing(http.client.HTTPConnection(redirect.hostname,redirect.port,timeout=5)) as client:
                 client.request("GET","/oura/callback?state="+args["state"][0]+"&code=fake-returned-code")
                 data=client.getresponse()
                 delivered.append(data.status)
@@ -59,6 +68,7 @@ class DeviceLinks(unittest.TestCase):
             self.assertEqual(auth["access"],"test-access")
             self.assertEqual(token.call_args.args[0],oura.TOKEN)
             self.assertEqual(token.call_args.kwargs["fields"]["code"],"fake-returned-code")
+            self.assertEqual(token.call_args.kwargs["fields"]["redirect_uri"],oura.CALLBACK)
             self.assertGreaterEqual(len(token.call_args.kwargs["fields"]["code_verifier"]),43)
             for i in range(30):
                 if delivered:break
@@ -67,11 +77,12 @@ class DeviceLinks(unittest.TestCase):
 
     def test_callback_rejects_different_state_authority_repeated_or_added_scopes(self):
         path="/oura/callback?code=ok&state=match"
-        self.assertEqual(oura.callback(path,"127.0.0.1:8879","match"),"ok")
-        self.assertIsNone(oura.callback(path,"other","match"))
-        self.assertIsNone(oura.callback(path,"127.0.0.1:8879","wrong"))
+        self.assertEqual(oura.callback(path,"localhost:8879","match"),"ok")
+        for host in ("127.0.0.1:8879","other","localhost:8880","localhost.example.org:8879"):
+            self.assertIsNone(oura.callback(path,host,"match"))
+        self.assertIsNone(oura.callback(path,"localhost:8879","wrong"))
         for extra in ("&code=other","&state=other","&scope=daily+email","&error=denied"):
-            self.assertFalse(oura.callback(path+extra,"127.0.0.1:8879","match"))
+            self.assertFalse(oura.callback(path+extra,"localhost:8879","match"))
 
     def test_sleep_rotation_pagination_and_minimal_window(self):
         now=datetime.fromisoformat("2026-11-16T09:00:00+08:00")
