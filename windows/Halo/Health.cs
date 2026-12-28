@@ -34,8 +34,8 @@ public sealed partial class MainWindow {
             return;
         }
         DeviceActions(true);
-        if(sleepResult==null)return;
-        if(healthMode=="sleep"){SleepPage();return;}
+        if(sleepResult==null){WakePanel();return;}
+        if(healthMode=="sleep"){WakePanel();SleepPage();return;}
         var strip=Across();strip.ColumnSpacing=4;
         foreach(var name in new[]{"概览","睡眠","运动与放松","我的戒指"}){
             var selected=name==healthTab;
@@ -53,6 +53,7 @@ public sealed partial class MainWindow {
             Grid.SetColumn(tab,strip.ColumnDefinitions.Count);strip.ColumnDefinitions.Add(new());strip.Children.Add(tab);
         }
         HubStack.Children.Add(strip);
+        if(healthTab is "概览" or "睡眠")WakePanel();
         switch(healthTab){
             case "睡眠":SleepPage();break;
             case "运动与放松":ActivityWeek();break;

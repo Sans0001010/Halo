@@ -98,17 +98,28 @@ public sealed partial class MainWindow{
             Assert(HealthDays.Length==7&&HealthDays.Last().N("steps")==8536&&Granted("heart_health"),"all health sections");
             Assert(!sleepResult!.ToString().Contains("example.invalid")&&!sleepResult.ToString().Contains("never forward"),"redacted health");
             await Shot("health-overview");
+            Assert(wakeView.B("available")&&!wakeView.B("enabled"),"observation requires separate consent");
+            wakeOpen=true;await DeviceRun("wake_start");await DeviceRun("wake_status");
+            Assert(wakeView.B("enabled")&&wakeView.N("samples")==1,"synthetic host observation");
+            await Shot("wake");
+            Press(ButtonNamed(HubStack,"还没起")!);await Task.Delay(130);await Linked();
+            Assert(wakeView.N("falseCount")==1&&wakeView.N("reviewed")==1,"wake feedback");
+            await DeviceRun("wake_pause");
+            Assert(!wakeView.B("enabled")&&wakeView.N("falseCount")==1,"pause with feedback");
+            await DeviceRun("wake_start");
+            Assert(wakeView.B("enabled")&&wakeView.N("reviewed")==1,"resume with feedback");
+            wakeOpen=false;RefreshHub(true);
             foreach(var tab in new[]{"睡眠","运动与放松","我的戒指"}){
                 Press(ButtonNamed(HubStack,tab)!);await Task.Delay(180);
                 Assert(healthTab==tab,"health "+tab);await Shot("health-"+tab);
             }
             var again=ConnectDevice(true,true);await Task.Delay(460);
             Assert(modal!=null&&modal.IsPrimaryButtonEnabled,"reconnect without credential reentry");modal!.Hide();await again;
-            Navigate("成长");Assert(sleepResult==null,"no sleep data in growth");
+            Navigate("成长");Assert(wakeView==null&&sleepResult==null,"no sleep data in growth");
             Navigate("健康");await Linked();
             Assert(hasRing&&sleepResult.Rows("nights").Count()==7,"authorized sync on open");
             await DeviceRun("reconnect_oura",mode:"sleep");
-            Assert(healthMode=="sleep"&&HealthDays.Length==0&&sleepResult.Rows("nights").Count()==7,"narrow scope");
+            Assert(!wakeView.B("started")&&healthMode=="sleep"&&HealthDays.Length==0&&sleepResult.Rows("nights").Count()==7,"narrow scope");
             await DeviceRun("forget_oura");Assert(!hasRing&&sleepResult==null,"ring disconnected");
             Navigate("家");await Linked();await Shot("house");
             var cameraScope=ConnectDevice(false);await Task.Delay(430);

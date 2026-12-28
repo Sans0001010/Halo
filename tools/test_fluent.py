@@ -46,8 +46,14 @@ from pathlib import Path
 import device_links as d, sleep_summary
 from datetime import date
 d.owner=lambda epoch:d.Store(Path(__file__).parent/"proof.db")
-from tools.health_fixture import install
+from tools.health_fixture import install, synthetic_observation
 install()
+original_run=d.run
+def run(req, db):
+    if req["action"]=="wake_status":
+        synthetic_observation(db)
+    original_run(req, db)
+d.run=run
 def frames(profile,ready,output):
     d.camera_url(profile)
     ready()

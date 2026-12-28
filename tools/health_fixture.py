@@ -43,3 +43,14 @@ def install():
         return dict(data=records)
     service.connect=connect
     service.request=read
+
+
+def synthetic_observation(db):
+    from oura_watch import observe
+    now=datetime.now().astimezone().replace(hour=8,minute=2,second=0,microsecond=0)-timedelta(days=1)
+    with db.edit() as data:
+        w=data["oura"]["wake"]
+        if w.get("on") and not w.get("checked"):
+            observe(w,{},now-timedelta(minutes=3),False)
+            observe(w,{str(now.date()):(25920,int(now.timestamp())-94,"sample")},now,True)
+            w.update(checked=int(datetime.now().timestamp()),due=int(datetime.now().timestamp())+120)

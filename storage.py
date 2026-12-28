@@ -3,7 +3,7 @@ import ctypes as c
 from ctypes import wintypes as w
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 
@@ -42,6 +42,17 @@ class Store:
     def save(self, data):
         encrypted = protect(json.dumps(data, ensure_ascii=False).encode())
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT OR REPLACE INTO prefs VALUES (1,?)", (encrypted,))
+
+    @contextmanager
+    def edit(self):
+        """Serialize cross-process updates to a single encrypted preferences row."""
+        with closing(sqlite3.connect(self.path, timeout=20)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT value FROM prefs WHERE id=1").fetchone()
+            data = json.loads(protect(row[0], read=True)) if row else {}
+            yield data
+            encrypted = protect(json.dumps(data, ensure_ascii=False).encode())
             db.execute("INSERT OR REPLACE INTO prefs VALUES (1,?)", (encrypted,))
 
     def audit(self, role, operation, result):

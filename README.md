@@ -56,7 +56,7 @@ python -m venv .venv
 - [普通话语音](docs/speech-models.md) 使用 MeloTTS 和 SenseVoiceSmall。需要 NumPy、SciPy 和 ONNX Runtime。手动授权后可进行最长 8 秒的前台输入，原始音频不写入 Halo 数据库。短句可能误识别，转写需要核对。紧急停止使用按钮。
 - 电脑端可选 [Qwen3-0.6B](https://modelscope.cn/models/Qwen/Qwen3-0.6B) 和 PyTorch CPU。普通对话最多参考最近三轮问答，输出不执行操作。模型放在项目相邻的 `Halo-Models/qwen` 目录。`python tools/text_files.py` 默认只检查本地文件，明确需要获取公开数据后才使用 `--fetch-missing`，下载需要 requests 和约 1.52 GB 存储空间。
 - [十四个生活模块](docs/life.md) 支持单独暂停。私人记录和设置由当前 Windows 账户的 DPAPI 保护。数据保存在 `%LOCALAPPDATA%\Halo`。不应提交数据库、证书、音视频、真实账户或授权链接。
-- [起床观察和相机](docs/senses.md) 使用模拟事件与合成画面。个人版只读接入与观察演练相互隔离，真实睡眠和画面不会触发晨报、GPT 请求或外发。[开放平台](docs/platform.md) 演练插件权限、预算和回滚。
+- 个人版可在「健康」开启 [Oura 静默起床观察](docs/connections.md)，本机记录到达延迟和误判反馈。[情境和相机演练](docs/senses.md) 使用模拟事件与合成画面。真实睡眠和画面不会触发晨报、GPT 请求或外发。[开放平台](docs/platform.md) 演练插件权限、预算和回滚。
 - [隔离测试](tests) 使用临时数据库与模拟设备。安装对应测试依赖后运行 `python -B -X utf8 -m unittest discover -s tests -v`。旧网页的兼容性测试需要 Playwright 和本机 Chrome、Edge 或 Chromium。运行原生应用无需浏览器。模型缺失时部分用例会跳过。`python -B -X utf8 tools/soak.py` 加速回放合成的一天。
 
 ## 许可证

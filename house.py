@@ -93,6 +93,11 @@ def serve(folder, runtime, port, args):
     server.start(host)
     monitor = threading.Thread(target=watch, args=(host,), daemon=True)
     monitor.start()
+    observer = None
+    if not args.demo and args.slot == "primary":
+        from oura_watch import Observer
+        observer = threading.Thread(target=Observer(host, folder).run, name="Oura observer", daemon=True)
+        observer.start()
     try:
         from tray import run_tray
         run_tray(host, server, folder, not args.quiet)
@@ -103,6 +108,8 @@ def serve(folder, runtime, port, args):
         if host.sound.worker:
             host.sound.worker.join(3)
         monitor.join(1)
+        if observer:
+            observer.join(2)
         runtime.save({})
 
 

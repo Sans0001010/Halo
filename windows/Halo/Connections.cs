@@ -31,7 +31,7 @@ public sealed partial class MainWindow {
     void StopConnection(bool clear=false){
         connectionId++;var worker=connector;connector=null;deviceAction="";linkNote="";
         BlankVideo();Terminate(worker);
-        if(clear){healthMode="full";healthTab="概览";sleepResult=null;hasRing=hasCamera=false;sleepDay=-1;}
+        if(clear){wakeView=null;wakeOpen=false;healthMode="full";healthTab="概览";sleepResult=null;hasRing=hasCamera=false;sleepDay=-1;}
     }
     void StopView(){
         if(!previewOn)return;
@@ -83,7 +83,7 @@ public sealed partial class MainWindow {
             _=proc.StandardError.BaseStream.CopyToAsync(Stream.Null);
             await proc.StandardInput.WriteLineAsync(packet);await proc.StandardInput.FlushAsync();
             while(Live()){
-                int timeout=action is "connect_oura" or "reconnect_oura"?395:camera?(streaming?8:21):action=="sleep"?70:12;
+                int timeout=action is "connect_oura" or "reconnect_oura"?395:camera?(streaming?8:21):action=="sleep"?90:30;
                 var line=await proc.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(timeout));
                 if(!Live())return;
                 if(string.IsNullOrEmpty(line)||line.Length>1300000)throw new InvalidDataException();
@@ -92,7 +92,10 @@ public sealed partial class MainWindow {
                 if(data["oura"]!=null){
                     hasRing=data.B("oura");hasCamera=data.B("camera");
                     if(data.S("mode") is "health" or "full" or "sleep")healthMode=data.S("mode");
-                    if(!hasRing){sleepResult=null;healthMode="full";healthTab="概览";}
+                    if(hub=="健康"&&data["wake"]!=null){
+                        wakeView=data["wake"];data.AsObject().Remove("wake");
+                    }
+                    if(!hasRing){wakeView=null;wakeOpen=false;sleepResult=null;healthMode="full";healthTab="概览";}
                 }
                 if(data.S("error")!=""){
                     if(data["oura"]!=null&&(action is "connect_oura" or "reconnect_oura"))sleepResult=null;
@@ -121,7 +124,7 @@ public sealed partial class MainWindow {
         if(!Active||Demo||connector!=null||modal!=null)return;
         string what=ring?"Oura":"TP-LINK";
         var box=modal=new ContentDialog{Title="断开 "+what+"？",XamlRoot=Root.XamlRoot,RequestedTheme=Root.ActualTheme,
-            Content=Text(ring?"清除本机保存的 Oura 应用凭据、令牌和本窗口健康摘要。Oura 账户中的历史数据不受影响。":
+            Content=Text(ring?"清除本机的 Oura 凭据、起床观察记录和窗口摘要。Oura 账户中的历史数据不受影响。":
             "清除本机保存的这台摄像机地址、账号和密码。设备和录像不受影响。"),
             PrimaryButtonText="确认断开",CloseButtonText="取消"};
         ContentDialogResult result;
@@ -164,7 +167,8 @@ public sealed partial class MainWindow {
             items.Children.Add(ip);
         }
         if(!reauth){items.Children.Add(who);items.Children.Add(pass);}
-        items.Children.Add(Sub(ring?"凭据由 Windows 加密保存在本机。仅打开健康页时同步，数据不落盘、不发给 GPT。":
+        items.Children.Add(Sub(ring?"凭据由 Windows 加密保存。健康摘要仅在本机显示，后台观察须单独开启。"+
+            (reauth?"重新授权成功后将清除原连接的起床观察记录并关闭观察。":""):
             "成功预览后由 Windows 加密保存这台设备的地址和凭据。使用设备密码，不填云账户或 Wi-Fi 密码。画面不发给 GPT。",13));
         var box=modal=new ContentDialog{Title=reauth?"重新授权 Oura":ring?"连接 Oura":"连接 TP-LINK",XamlRoot=Root.XamlRoot,RequestedTheme=Root.ActualTheme,
             Content=new ScrollViewer{Content=items,MaxHeight=Math.Clamp(Root.ActualHeight-205,150,510),HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled},

@@ -18,6 +18,7 @@ from urllib.parse import quote
 from storage import Store, protect
 from oura_link import LinkError, check
 import oura_link
+import oura_watch
 
 LAN=tuple(map(IPv4Network,("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")))
 
@@ -106,19 +107,22 @@ def run(req,db,output=emit):
     def status(**more):
         if records.get("oura"):
             more.setdefault("mode",records["oura"].get("mode","sleep"))
+            if action in ("connect_oura","reconnect_oura","sleep") or action.startswith("wake_"):
+                more["wake"]=oura_watch.summary(records["oura"],oura_watch.local_now())
         output(oura=bool(records.get("oura")),camera=bool(records.get("camera")),**more)
-    if action=="status":
+    if action in ("status","wake_status"):
         return status()
     check(req.get("approved") is True,"请在个人版里核对连接范围。")
+    if action.startswith("wake_"):
+        with db.edit() as records:
+            oura_watch.change(records.get("oura"),action,req.get("profile"),oura_watch.local_now())
+        return status()
     if action in ("forget_camera","forget_oura"):
         check(req.get("confirmed") is True,"请确认断开连接。")
-        records.pop(action.split("_")[1],None)
-        db.save(records)
+        with db.edit() as records:
+            records.pop(action.split("_")[1],None)
         return status()
     if action in ("connect_oura","reconnect_oura","sleep"):
-        def save(grant):
-            records["oura"]=grant
-            db.save(records)
         if action in ("connect_oura","reconnect_oura"):
             mode=req.get("mode","sleep")
             if action=="reconnect_oura":
@@ -130,13 +134,23 @@ def run(req,db,output=emit):
                 client,secret=req["client"],req["secret"]
             # A cancelled re-authorization must not erase the previous connection.
             grant=oura_link.connect(client,secret,mode)
-            save(grant)
+            with db.edit() as latest:
+                # An explicit new grant starts without any other account's observations.
+                check(latest.get("oura")==records.get("oura") or
+                      (action=="reconnect_oura" and latest.get("oura",{}).get("refresh")==old.get("refresh")),
+                      "连接已变化，请重新打开健康页。")
+                latest["oura"]=grant
+                records=latest
         check(records.get("oura"),"请先连接 Oura。")
         try:
-            account=records["oura"]
+            account=oura_link.current(db)
             if account.get("mode","sleep")=="sleep":
-                return status(nights=oura_link.nights(account,save),mode="sleep")
-            return status(mode=account["mode"],**oura_link.health(account,save))
+                result=dict(nights=oura_link.nights(account,None))
+            else:
+                result=oura_link.health(account,None)
+            records=db.load()
+            check(records.get("oura",{}).get("access")==account.get("access"),"Oura 连接已变化，请刷新。")
+            return status(mode=account.get("mode","sleep"),**result)
         except LinkError as exc:
             return status(error=str(exc))
     if action in ("connect_camera","preview"):
@@ -145,8 +159,10 @@ def run(req,db,output=emit):
         config=req.get("profile") if new else records.get("camera")
         def first():
             if new:
-                records["camera"]=config
-                db.save(records)
+                with db.edit() as latest:
+                    check(not latest.get("camera"),"摄像机连接已变化。")
+                    latest["camera"]=config
+                records.update(latest)
             status(stream=True)
         return preview(config,first,output)
     raise LinkError("不支持的连接操作。")

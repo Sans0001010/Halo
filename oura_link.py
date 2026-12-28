@@ -148,7 +148,7 @@ def request(path, *, fields=None, access=None):
         if r.status in (400,401,403):
             if fields:
                 if fields.get("grant_type")=="refresh_token":
-                    raise LinkError("Oura 授权已失效，请重新授权。")
+                    raise AccessDenied("Oura 授权已失效，请重新授权。")
                 raise LinkError("Oura 拒绝了授权码，请核对应用密钥和回调地址后重试。")
             if r.status==400:
                 raise LinkError("Oura 无法识别这项数据请求。")
@@ -211,8 +211,8 @@ def connect(client,secret,mode="sleep"):
                  grant_type="authorization_code",code=code,redirect_uri=CALLBACK,code_verifier=verifier)
 
 
-def fresh(account,save):
-    if account["expires"]<=time.time()+90:
+def fresh(account,save,*,margin=90):
+    if account["expires"]<=time.time()+margin:
         mode=account.get("mode","sleep")
         account=issue(account["client"],account["secret"],mode=mode,allowed=account.get("scopes",["daily"]),
                       grant_type="refresh_token",refresh_token=account["refresh"])
@@ -220,8 +220,28 @@ def fresh(account,save):
     return account
 
 
+def current(db, permitted=lambda grant:True):
+    """Single-use refresh tokens must rotate once across host and window processes."""
+    def account(records):
+        grant=records.get("oura")
+        check(grant and permitted(grant),"连接或隐私状态已变化。")
+        return grant
+    grant=account(db.load())
+    if grant.get("expires",float("inf"))>time.time()+120:
+        return grant
+    # The write reservation covers token rotation only, never a sleep or health query.
+    with db.edit() as records:
+        grant=account(records)
+        def replace(updated):
+            if "wake" in grant:
+                updated["wake"]=grant["wake"]
+            records["oura"]=updated
+        return fresh(grant,replace,margin=120)
+
+
 def nights(account,save,now=None):
-    account=fresh(account,save)
+    if save is not None:
+        account=fresh(account,save)
     now=now or datetime.now().astimezone()
     args=date_bounds("sleep",now)
     docs=[]
@@ -243,7 +263,8 @@ def health(account, save, now=None):
     from threading import Event
     from oura_health import queries, reduce_health
 
-    account = fresh(account, save)
+    if save is not None:
+        account = fresh(account, save)
     mode = account.get("mode", "sleep")
     check(mode in ("health", "full"), "请先授权健康数据。")
     scopes = grants(account.get("scopes", []), profiles[mode])
